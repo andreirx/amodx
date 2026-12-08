@@ -16,6 +16,17 @@ function textOf(value: unknown): string | null {
     return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
+/**
+ * BLOG-SEO-1 (ruling BLOG-SEO-1-POST-RULE) — a card's date, the only visible date of a post. A parseable stored date →
+ * `<time dateTime="<ISO 8601>">` around today's visible text. Absent or not parseable → today's markup exactly (the text
+ * alone, or in the `<span>` the card layout used): no machine date is written, and the visible text stays what it was
+ * (for a malformed value the runtime's "Invalid Date", as before this slice).
+ */
+function postDate(value: unknown, text: string, todayTag?: "span"): React.ReactNode {
+    if (typeof value === "string" && Number.isFinite(Date.parse(value))) return <time dateTime={new Date(value).toISOString()}>{text}</time>;
+    return todayTag === "span" ? <span>{text}</span> : text;
+}
+
 function failureText(failure: PostsLoadFailure, template: string): string {
     switch (failure.kind) {
         // The only placeholder of `postsLoadFailed`; every occurrence is filled, as `fillTemplate` of @amodx/shared does.
@@ -149,7 +160,7 @@ export function PostGridRender({ attrs, tenantId, strings }: { attrs: any, tenan
                                     </p>
                                 )}
                                 <div className="mt-1 text-xs text-muted-foreground">
-                                    {new Date(post.createdAt).toLocaleDateString(strings.dateLocale)}
+                                    {postDate(post.createdAt, new Date(post.createdAt).toLocaleDateString(strings.dateLocale))}
                                 </div>
                             </div>
                         </a>
@@ -172,7 +183,7 @@ export function PostGridRender({ attrs, tenantId, strings }: { attrs: any, tenan
                                 {post.seoDescription && <p className="text-muted-foreground text-sm line-clamp-3">{post.seoDescription}</p>}
                             </div>
                             <div className="mt-4 pt-4 border-t border-border/50 flex items-center gap-2 text-xs text-muted-foreground">
-                                <span>{new Date(post.createdAt).toLocaleDateString(strings.dateLocale)}</span>
+                                {postDate(post.createdAt, new Date(post.createdAt).toLocaleDateString(strings.dateLocale), "span")}
                                 {post.tags && post.tags.slice(0, 2).map((t: string) => (
                                     <span key={t} className="bg-secondary text-secondary-foreground px-2 py-0.5 rounded-full uppercase tracking-wider text-[10px] font-medium">{t}</span>
                                 ))}

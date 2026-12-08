@@ -4,7 +4,7 @@ import React from "react";
 import dynamic from "next/dynamic";
 import { RENDER_LOADERS } from "@amodx/plugins/render";
 import { FULL_BLEED_DEFAULTS, type BlockStrings } from "@amodx/shared";
-import { useTenantUrl } from "@/lib/routing"; // Import
+import { useTenantUrl, hrefWithoutTenantPrefix } from "@/lib/routing"; // Import
 import Link from "next/link"; // Use Next Link for prefetching
 
 // perf-1: wrap each plugin render loader in a code-splitting boundary ONCE, at module
@@ -99,7 +99,8 @@ export function RenderBlocks({ blocks, tenantId, contentMaxWidth, siteMaxWidth, 
     const getUrl = basePath
         ? (slug: string) => {
             if (!slug) return "#";
-            if (slug.startsWith("http")) return slug;
+            const unprefixed = hrefWithoutTenantPrefix(slug); // BLOG-SEO-1 R4: the same rule as useTenantUrl().getUrl
+            if (unprefixed !== null) return unprefixed;
             const clean = slug.startsWith("/") ? slug : `/${slug}`;
             if (clean.startsWith(basePath)) return clean;
             return `${basePath}${clean}`;

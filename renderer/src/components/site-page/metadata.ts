@@ -4,6 +4,20 @@ import { ContentItem, isCatalogMode, resolveLocaleStrings, fillTemplate } from "
 import type { SitePageInput } from "@/components/site-page/input";
 import { matchCommercePrefix, interestPrefix, normalizePageAddressOrKeepRaw } from "@/components/site-page/addresses";
 
+/**
+ * The content page's JSON-LD `@type`: the page's own `schemaType`, else the tenant's type on `/` (default
+ * `Organization`), else `WebPage`. Users: `SitePage` (the JSON-LD) and `buildSitePageMetadata` (BLOG-SEO-1 ruling
+ * BLOG-SEO-1-POST-RULE: a page whose type is `Article` is a post), so the two agree.
+ */
+export function effectiveSchemaType(pageSchemaType: string | null | undefined, globalSchemaType: string | undefined, slugPath: string): string {
+    return pageSchemaType || (slugPath === '/' ? (globalSchemaType || "Organization") : 'WebPage');
+}
+
+/** BLOG-SEO-1: a stored date as ISO 8601, or `undefined` when absent or not a parseable date (never "Invalid Date"). */
+function isoDateOf(value: unknown): string | undefined {
+    return typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined;
+}
+
 export async function buildSitePageMetadata({ siteId, slug, query }: Pick<SitePageInput, "siteId" | "slug" | "query">): Promise<Metadata> {
     const config = await getTenantConfig(siteId);
     if (!config) return {};
@@ -78,6 +92,15 @@ export async function buildSitePageMetadata({ siteId, slug, query }: Pick<SitePa
     const alternates = (config.languages ?? []).length > 0 && isTranslationKey(content.translationKey)
         ? listedAlternates(await getTranslationSetMembers(config.id, content.translationKey), { languages: config.languages ?? [], locale: config.locale, homePageSlug: config.homePageSlug })
         : null;
+    // BLOG-SEO-1 (ruling BLOG-SEO-1-POST-RULE): a post is a page whose effective schema type is `Article` → `og:type
+    // article` with its dates (each only when it is a parseable date; `modifiedTime` = `updatedAt`, else `createdAt`).
+    // Every other page: today's `website`, byte for byte. No `authors` (ruling BLOG-SEO-1-AUTHOR = A): no demonstrated
+    // writer stores a public name in `content.author` (docs/slices/blog-seo-1.md § 3.3).
+    const published = isoDateOf(content.createdAt);
+    const modified = isoDateOf(content.updatedAt) ?? published;
+    const type = effectiveSchemaType(content.schemaType, config.schemaType, slugPath) === 'Article'
+        ? { type: 'article' as const, ...(published ? { publishedTime: published } : {}), ...(modified ? { modifiedTime: modified } : {}) }
+        : { type: 'website' as const };
     return {
         title: content.seoTitle || content.title || config.name,
         description: content.seoDescription,
@@ -88,7 +111,7 @@ export async function buildSitePageMetadata({ siteId, slug, query }: Pick<SitePa
             // `string | undefined`, so `null` means "omit the tag".
             description: content.seoDescription ?? undefined,
             url: canonicalUrl,
-            type: 'website',
+            ...type,
             images: content.featuredImage
                 ? [{ url: content.featuredImage }]
                 : (config.logo ? [{ url: config.logo }] : []),

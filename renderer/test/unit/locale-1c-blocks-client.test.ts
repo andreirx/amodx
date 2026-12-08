@@ -27,7 +27,9 @@ import { extractVisibleText, textChanges } from "../serving-contract/locale-1/ex
  *     replaced by a token on both sides and checked separately against the runtime default. Since
  *     LOCALE-REVIEWS-DATE-1 (human ruling 2026-11-01, ledger row L-ALL-2) the capture is compared with exactly one
  *     declared difference (`L_ALL_2` below): the review date of a carousel without its own non-empty `locale`
- *     attribute, "31 octombrie 2026" (absent) or the raw date string (`""`) → "October 31, 2026".
+ *     attribute, "31 octombrie 2026" (absent) or the raw date string (`""`) → "October 31, 2026". Since BLOG-SEO-1
+ *     (ruling BLOG-SEO-1-POST-RULE) one more (`BSEO1_POST_DATE` below): the post date of "posts-dates" is wrapped in
+ *     `<time datetime="<ISO>">` with the same text.
  *  2. RO (a ro-RO tenant): every visible-text change against the EN render is one declared key of the state (EN value →
  *     RO value) or a declared formatted value, and every declared key whose RO value differs changes.
  * Plus: the reviews-carousel date cases of § 3.4 under the LOCALE-REVIEWS-DATE-1 ruling (en-US, ro-RO, en-GB and de-DE
@@ -126,10 +128,23 @@ const L_ALL_2: Record<string, Record<number, string>> = {
     "reviews-dates": { 0: "31 octombrie 2026", 6: DATE },
 };
 const REVIEW_DATE_P = (text: string) => `<p class="text-xs text-muted-foreground">${text}</p>`;
-/** The capture of one state with the declared L-ALL-2 differences applied; each declared text must occur exactly once. */
+// ── BLOG-SEO-1 (docs/slices/blog-seo-1.md, ruling BLOG-SEO-1-POST-RULE): the one declared difference of "posts-dates" ──
+/** Per step (0 = list layout, 1 = grid layout): the capture's post-date markup → the same text inside
+ *  `<time datetime="<ISO of DATE>">` (the list keeps its `<div>`; the grid's `<span>` becomes the `<time>`). Frozen. */
+const BSEO1_POST_DATE: Record<number, [string, string]> = {
+    0: ['<div class="mt-1 text-xs text-muted-foreground">{runtimePostDate}</div>', `<div class="mt-1 text-xs text-muted-foreground"><time datetime="${DATE}">{runtimePostDate}</time></div>`],
+    1: ["<span>{runtimePostDate}</span>", `<time datetime="${DATE}">{runtimePostDate}</time>`],
+};
+/** The capture of one state with the declared L-ALL-2 and BLOG-SEO-1 differences applied; each declared text must
+ *  occur exactly once. */
 function withLedger(name: string, states: string[]): string[] {
     const steps = L_ALL_2[name] ?? {};
     return states.map((html, step) => {
+        if (name === "posts-dates") {
+            const [from, to] = BSEO1_POST_DATE[step];
+            if (html.split(from).length !== 2) throw new Error(`posts-dates step ${step}: the declared BLOG-SEO-1 markup does not occur exactly once in the capture`);
+            return html.replace(from, to);
+        }
         if (!Object.hasOwn(steps, step)) return html;
         const from = REVIEW_DATE_P(steps[step]);
         if (html.split(from).length !== 2) throw new Error(`${name} step ${step}: the declared date ${steps[step]} does not occur exactly once in the capture`);
@@ -392,13 +407,13 @@ if (CAPTURE) {
     const before: { commit: string; states: Record<string, string[]> } = JSON.parse(readFileSync(BEFORE_FILE, "utf8"));
     const extract = (html: string) => extractVisibleText(html);
 
-    describe("[1c-client] the en-US markup of every block state equals the 0c0dbc8 capture (§ 16.2 item 4), except the declared L-ALL-2 review dates (LOCALE-REVIEWS-DATE-1)", () => {
+    describe("[1c-client] the en-US markup of every block state equals the 0c0dbc8 capture (§ 16.2 item 4), except the declared L-ALL-2 review dates (LOCALE-REVIEWS-DATE-1) and the BLOG-SEO-1 post-date <time> mark", () => {
         it("the capture is from the start commit and holds every state", () => {
             expect(before.commit).toBe("0c0dbc8");
             expect(Object.keys(before.states).sort()).toEqual(Object.keys(STATES).sort());
         });
         for (const [name, st] of Object.entries(STATES)) {
-            it(`${st.title}: EN markup after every step equals 0c0dbc8${Object.hasOwn(L_ALL_2, name) ? " except the declared L-ALL-2 review dates" : ""}`, async () => {
+            it(`${st.title}: EN markup after every step equals 0c0dbc8${Object.hasOwn(L_ALL_2, name) ? " except the declared L-ALL-2 review dates" : name === "posts-dates" ? " except the declared BLOG-SEO-1 <time> mark" : ""}`, async () => {
                 expect(await st.run("en")).toEqual(withLedger(name, before.states[name]));
             });
         }
@@ -415,7 +430,7 @@ if (CAPTURE) {
             // The token stands for the runtime-default text (and for nothing else): it is where 0c0dbc8 rendered it, and the
             // current render holds that same runtime text there.
             mount(createElement(Posts, { attrs: { layout: "grid", prefetchedPosts: [POST] }, tenantId: "t1", ...blockProps("en") }));
-            expect(snap()).toContain(`<span>${runtimePostDate()}</span>`);
+            expect(snap()).toContain(`<time datetime="${DATE}">${runtimePostDate()}</time>`); // BLOG-SEO-1: was a <span>
             expect(before.states["posts-dates"].every((html) => html.includes(">{runtimePostDate}<"))).toBe(true);
             expect(extract(before.states["posts-load-failed"][1]).map((i) => i.text)).toContain("API 500");
             expect(extract((await STATES["posts-load-failed"].run("en"))[1]).map((i) => i.text)).toContain("API 500");

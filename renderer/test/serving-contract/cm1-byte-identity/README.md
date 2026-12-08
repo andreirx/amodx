@@ -108,3 +108,17 @@ There is no new candidate mask or canonicalisation. The no-server test `test/uni
 checks all 844 responses, an exact source-attribute-line inventory (`../landing-1-capture-lines.json`), and mutation
 detection by both comparator families. 699 expected responses acquire class attributes; 145 do not change.
 These are derived expectations, not fresh-build measurements. Full record: `docs/slices/landing-1.md`.
+
+## BLOG-SEO-1 expected-data derivation (2026-12-08)
+
+Historical captures remain unchanged; the derivation is the acceptance boundary (operator ruling after review 1,
+`docs/slices/blog-seo-1.md` § 3.2). `contract.test.mjs` reads them through `../blog-seo-1-expected.mjs`
+(`readBlogSeo1ExpectedCaptures`), which first applies LANDING-1 (and so HYDRATION-1), then moves only three kinds of
+line: (R1) a JSON-LD element held as a `next/script` client element (`json-ld-schema`, `product-schema`) becomes the
+plain `"script"` element with the same props in the payload, its JSON text with `<` written `\u003c`, and the expected
+HTML gains that element as the first child of its parent; (R2) each server-rendered post-grid date whose post (paired in
+order with the payload's `prefetchedPosts`) has a parseable `createdAt` is wrapped in `<time dateTime="<ISO>">` — HTML
+only; (R3) a LIVE `robots.txt` gains `Disallow: /cdn-cgi/` after `Allow: /`. No new candidate mask or
+canonicalisation. Row `bseo1-derivation` pins the moved list of this `baseline/` (24 of 51 responses), checks each moved
+URL on the running build and proves the comparison still sees a missing element. The exact moved-response inventory of
+every set and one before/after pair per kind: `docs/slices/blog-seo-1.md` § 11.3.

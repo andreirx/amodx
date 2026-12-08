@@ -1,7 +1,6 @@
 import { reviewAssetCdnBase, toPublicReviewPhotos } from "@/lib/review-images";
 import { URL_PREFIX_DEFAULTS, localeUsesDecimalComma, resolveLocaleStrings, fillTemplate, selectPluralText } from "@amodx/shared";
 import Link from "next/link";
-import Script from "next/script";
 import { AddToCartButton } from "@/components/AddToCartButton";
 import { ProductImageGallery } from "@/components/ProductImageGallery";
 import { SearchBar } from "@/components/SearchBar";
@@ -201,7 +200,8 @@ export function ProductPageView({ product, config, prefixes, reviews, commerceEn
                 />
             )}
             <main className={`${siteWidth} mx-auto py-12 px-6`}>
-                <Script id="product-schema" type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+                {/* BLOG-SEO-1 R1: a plain element in the server HTML; `<` escaped (see SitePage.tsx). */}
+                <script id="product-schema" type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
 
             {/* Breadcrumbs */}
             <nav className="text-sm text-muted-foreground mb-8">

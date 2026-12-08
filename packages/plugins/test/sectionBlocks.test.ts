@@ -10,7 +10,7 @@ import { CategoryShowcaseEditor, storedShowcaseOption, badgeTagsFromText } from 
 import { PostGridSchema } from "../src/post-grid/schema";
 import { PostGridPlugin } from "../src/post-grid";
 import { PostGridEditor, storedText } from "../src/post-grid/PostGridEditor";
-import { SHOWCASE_CASES, POST_GRID_CASES, SHOWCASE_BASE, POST_GRID_BASE, PRODUCTS, CATALOG_PRODUCTS, type StringsKind } from "./sectionBlocksBaselineCases";
+import { SHOWCASE_CASES, POST_GRID_CASES, SHOWCASE_BASE, POST_GRID_BASE, PRODUCTS, CATALOG_PRODUCTS, POSTS, type StringsKind } from "./sectionBlocksBaselineCases";
 import BASELINE from "./sectionBlocks.baseline.json";
 
 /**
@@ -24,6 +24,8 @@ import BASELINE from "./sectionBlocks.baseline.json";
  * render does). Every "present" test asserts the new element AND that removing exactly that element gives back the
  * baseline — so a present option changes nothing else. Negative assertions ("no badge") use only inputs where nothing
  * can match (§ 16.1).
+ * Since BLOG-SEO-1, "the baseline" of the postGrid cases is the stored HTML with ONE derived difference (`withPostDates`
+ * below): each post date wrapped in `<time dateTime>`; the stored file is unchanged.
  */
 
 const Showcase = (await RENDER_LOADERS["categoryShowcase"]()).default;
@@ -33,7 +35,25 @@ const STRINGS: Record<StringsKind, any> = {
     "en-catalog": blockStrings(resolveLocaleStrings({}), { catalogMode: true }),
     "ro": blockStrings(resolveLocaleStrings({ locale: "ro-RO" }), { catalogMode: false }),
 };
-const B = BASELINE as unknown as Record<"showcase" | "postGrid", { html: Record<string, string>; ssr: Record<string, string> }>;
+const STORED = BASELINE as unknown as Record<"showcase" | "postGrid", { html: Record<string, string>; ssr: Record<string, string> }>;
+
+// BLOG-SEO-1 (docs/slices/blog-seo-1.md § 3.2, ruling BLOG-SEO-1-POST-RULE) — forward-derived expectation; the stored
+// baseline stays unchanged. The one listed difference: each post date of the grid (card layout: the `<span>`; list
+// layout: the text inside its `<div>`) is wrapped in `<time dateTime="<ISO of the post's createdAt>">` with the same
+// text. Paired in order with POSTS (every postGrid case with posts renders POSTS); a page with another number of dates
+// than 0 or POSTS.length fails closed. Frozen here, not computed by the render code.
+const BSEO1_DATE = /(<div class="mt-4 pt-4 border-t border-border\/50 flex items-center gap-2 text-xs text-muted-foreground">)<span>([^<]*)<\/span>|(<div class="mt-1 text-xs text-muted-foreground">)([^<]*)<\/div>/g;
+const withPostDates = (html: string) => {
+    let i = 0;
+    const out = html.replace(BSEO1_DATE, (_whole, cardOpen, cardText, listOpen, listText) => {
+        const iso = new Date(POSTS[i++].createdAt).toISOString();
+        return cardOpen !== undefined ? `${cardOpen}<time dateTime="${iso}">${cardText}</time>` : `${listOpen}<time dateTime="${iso}">${listText}</time></div>`;
+    });
+    if (i !== 0 && i !== POSTS.length) throw new Error(`BLOG-SEO-1: ${i} post dates, expected 0 or ${POSTS.length}`);
+    return out;
+};
+const mapValues = (o: Record<string, string>, f: (v: string) => string) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]));
+const B = { ...STORED, postGrid: { html: mapValues(STORED.postGrid.html, withPostDates), ssr: mapValues(STORED.postGrid.ssr, withPostDates) } };
 
 const showcase = (attrs: Record<string, unknown>, kind: StringsKind = "en", ssr = false) =>
     (ssr ? renderToString : renderToStaticMarkup)(React.createElement(Showcase, { attrs, strings: STRINGS[kind] }));

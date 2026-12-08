@@ -20,7 +20,7 @@ src/
 │   │   ├── products/[productId]/page.tsx      # CACHEABLE legacy by-ID product — shell over ProductByIdPage
 │   │   ├── %5Fdyn/[[...slug]]/page.tsx        # force-dynamic twin of the catch-all (URL segment `_dyn`)
 │   │   ├── %5Fdyn/products/[productId]/page.tsx  # force-dynamic twin of the by-ID product route
-│   │   ├── robots.txt/route.ts                # Dynamic robots.txt (blocks if not LIVE)
+│   │   ├── robots.txt/route.ts                # Dynamic robots.txt (blocks if not LIVE; LIVE: Disallow /cdn-cgi/, BLOG-SEO-1)
 │   │   ├── sitemap.xml/route.ts               # Dynamic sitemap from published content
 │   │   ├── llms.txt/route.ts                  # AI agent discovery (Markdown format)
 │   │   └── openai-feed/route.ts               # Product JSON feed (OpenAI format, 15min cache)
@@ -265,7 +265,20 @@ Steps:
    it, a logged-in visitor is served the cached "Restricted Access" shell — hazard **H3**,
    closed in `cache-3` revision 3. Never state this gate as working from the middleware rule
    alone.
-4. **SEO metadata:** generates OpenGraph, canonical URL, JSON-LD (Article, Organization, SoftwareApplication, etc.)
+4. **SEO metadata:** generates OpenGraph, canonical URL, JSON-LD (Article, Organization, SoftwareApplication, etc.).
+   BLOG-SEO-1: every JSON-LD block (content page `json-ld-schema`; product page by slug and by id `product-schema`; the
+   `faq` block) is a plain `<script type="application/ld+json">` element, so it is in the server HTML (`next/script`
+   wrote no element on the server — the browser added it after hydration, invisible to a crawler without JavaScript).
+   Its text is `JSON.stringify(x).replace(/</g, "\\u003c")`: page text cannot close the element. Posts (ruling
+   BLOG-SEO-1-POST-RULE): `effectiveSchemaType` (`site-page/metadata.ts`) is the one rule for the JSON-LD `@type` and
+   the post test — a page whose effective type is `Article` gets Open Graph `type: 'article'` with `publishedTime` /
+   `modifiedTime` (only valid dates, ISO 8601; no `authors`); every other page `website`. The JSON-LD `Article` author
+   is the tenant (`Organization`, `config.name`): `content.author` holds a user id or importer marker and is not printed.
+   The `postGrid` card date is `<time dateTime="<ISO>">` when the stored date parses. Links: `hrefWithoutTenantPrefix`
+   (`lib/routing.ts`) is the one rule of both link rewriters (`useTenantUrl().getUrl`, RenderBlocks' `basePath`
+   function) for what is emitted without the tenant prefix — an `http:`/`https:` scheme in any letter case (written in
+   lower case) and the legacy `http…` text; emitters that pass an authored `href` through (carousel, gallery, footer,
+   commerce-bar social links, popup CTA) are not rewriters and keep the stored text.
 5. **Block preparation (`prepareBlocks`, `site-page/prepare-blocks.ts`):** server-side, in place, before `RenderBlocks`: `postGrid` posts, `categoryShowcase`
    products (+ the catalog-mode reduction, the URL prefixes; the card options' data, SHOP-LOOK-1D), `reviewsCarousel`
    reviews, `categoryGrid` categories (SHOP-LOOK-1C), the `form` block's custom form (SHOP-LOOK-1E) (avoids client fetches),

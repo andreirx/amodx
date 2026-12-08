@@ -4,7 +4,15 @@ Rewritten 2026-11-18 (the earlier text described 2026-10-15). `docs/ROADMAP.md` 
 
 ## In the worktree
 
-Nothing. Track B waits for the human on two points before `cmrc-3` (the copy rehearsal on staging) and `cmrc-4` (the
+`blog-seo-1` (2026-12-08, approved at build 3, operator gates green, on staging, committed; `docs/slices/blog-seo-1.md`):
+site-audit follow-ups of a live tenant blog. Built: every JSON-LD block is in the server HTML (`<script
+type="application/ld+json">`, `<` escaped — content page, product page by slug and by id, `faq` block); a page whose
+effective schema type is `Article` gets `og:type article` with its dates; the post-grid card date is `<time dateTime>`;
+LIVE `robots.txt` disallows `/cdn-cgi/`; a link with an `http:`/`https:` scheme in any letter case is external at the two
+link rewriters; no Open Graph `authors`, and the JSON-LD `Article` author is the tenant as `Organization` (build 3,
+rulings after review 2). Operator gates and the staging fetch pending. Renderer and plugins only; live tenants are served by this code.
+
+Track B waits for the human on two points before `cmrc-3` (the copy rehearsal on staging) and `cmrc-4` (the
 cutover): (1) whether the operator may write `AmodxCommerceTable-staging` (the standing rule names two staging tables);
 (2) whether production holds a real customer order (CMRC-TEST-ONLY). Also open before `cmrc-4`: where the commerce
 audit entries are stored (`docs/slices/cmrc-1.md` Appendix R.1; F-CMRC2A-AUDIT).

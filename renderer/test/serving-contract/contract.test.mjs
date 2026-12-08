@@ -39,6 +39,7 @@ import {
     bootstrapChunks, bootstrapChunkProblems, bootstrapChunkProblemsOfJournal, readRootNotFoundScript,
 } from "./cm1-byte-identity.mjs";
 // LANDING-1: derive only EXPECTED root-class additions after HYDRATION-1; stored captures and candidates stay intact.
+import { readBlogSeo1ExpectedCaptures, deriveBlogSeo1Expected } from "./blog-seo-1-expected.mjs";
 import { readLanding1ExpectedCaptures } from "./landing-1-expected.mjs";
 import { CONFIRMATION_ADDRESS, PRE_CDL2_CONFIRMATION_ADDRESS, CQ1_REQUESTS, CT1_REQUESTS, EN_US_REQUESTS, LOC1_DIR, LOC1_REQUESTS, LOC1E_404_REQUESTS, LOC1E_PROBE_REQUESTS, cacheFields, canon, resolveFlight, captureLoc1, captureRequests, checkExpected, expectedFor, liveSiteIdReference, extractVisibleText, preCdl2Address, renderItem, textChanges, textMismatches } from "./locale-1/proof.mjs";
 import { URL_PREFIX_DEFAULTS, getCountryPack, resolveLocaleStrings, newsletterTexts, galleryTexts, fillTemplate, urlPrefixesOf } from "@amodx/shared";
@@ -54,7 +55,7 @@ import {
     LANG1B, LANG1B_OVERRIDES, LANG1B_PAGES, LANG1C, LANG1C_MENUS,
     FIXTURE_HOST, UNKNOWN_HOST, TENANT_ID, TABLE_NAME,
     PUBLISHED_SLUG, MISSING_SLUG, D4_SLUG,
-    SCANNER_TENANT_ID, SCANNER_TENANT_HOST, SCANNER_SLUG, SCANNER_PAGE_TITLE,
+    SCANNER_TENANT_ID, SCANNER_TENANT_HOST, SCANNER_SLUG, SCANNER_PAGE_TITLE, ISO_HOST_A,
 } from "./fixtures.mjs";
 
 /** The exact header a route in Next's full-route (ISR) cache mode emits. */
@@ -1205,10 +1206,10 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             }
             return cm1Candidate;
         }
-        const cm1Base = async () => (cm1Baseline ??= await readLanding1ExpectedCaptures(CM1_BASELINE_DIR));
+        const cm1Base = async () => (cm1Baseline ??= await readBlogSeo1ExpectedCaptures(CM1_BASELINE_DIR));
         let cm1Control;
         /** The de4ad52 capture set (the pre-catalog-mode renderer), kept for `cm1-control` when locale-1a advanced `baseline/`. */
-        const cm1ControlSet = async () => (cm1Control ??= await readLanding1ExpectedCaptures(CM1_CONTROL_DIR));
+        const cm1ControlSet = async () => (cm1Control ??= await readBlogSeo1ExpectedCaptures(CM1_CONTROL_DIR));
         const cm1Body = async (tenant, p) => (await cm1Set()).captures.find((c) => c.tenant === tenant && c.path === p);
 
         for (const tenantKey of ["commerce", "content"]) {
@@ -1221,6 +1222,67 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
                 assert.deepEqual(rows.filter((r) => !r.same).map((r) => `${r.path}: ${r.why}`), [], `${tenantKey} tenant bytes changed`);
             });
         }
+
+        // BLOG-SEO-1 (docs/slices/blog-seo-1.md § 8, § 11): the forward derivation `blog-seo-1-expected.mjs` moves exactly the
+        // listed lines of the baseline, the running build serves them (JSON-LD in the server HTML, its JSON text byte-equal
+        // to the stored capture's; the robots line), and the comparison still reports a page whose element is missing.
+        test("(bseo1-derivation) BLOG-SEO-1: the derivation moves exactly the listed baseline lines; the build serves each JSON-LD element in its server HTML with the stored JSON text; robots gains the one line; a missing element is still a difference", async () => {
+            const raw = await readLanding1ExpectedCaptures(CM1_BASELINE_DIR);
+            const moved = raw.captures.flatMap((c) => deriveBlogSeo1Expected(c.body, raw.clientModules).moved.map((m) => `${c.tenant} ${c.path} ${m}`));
+            const content = (t, paths) => paths.map((p) => `${t} ${p} r1:json-ld-schema`);
+            const product = (t, paths) => paths.map((p) => `${t} ${p} r1:product-schema`);
+            assert.deepEqual(moved, [
+                ...content("commerce", ["/", "/about", "/stale-showcase"]),
+                ...product("commerce", ["/product/sale-rug", "/product/variant-rug", "/product/sold-out-rug", "/product/rug-care-guide", "/products/c0000000-0000-4000-8000-000000000001"]),
+                "commerce /robots.txt r3:robots",
+                ...content("content", ["/", "/about"]),
+                ...product("content", ["/product/plain-rug", "/products/d0000000-0000-4000-8000-000000000001"]),
+                "content /robots.txt r3:robots",
+                ...content("catalog", ["/", "/about", "/stale-showcase"]),
+                ...product("catalog", ["/product/oak-plank", "/product/ash-plank", "/product/legacy-plank", "/products/e0000000-0000-4000-8000-000000000001", "/products/e0000000-0000-4000-8000-000000000002", "/products/e0000000-0000-4000-8000-000000000003"]),
+                "catalog /robots.txt r3:robots",
+            ], "the moved lines are exactly docs/slices/blog-seo-1.md § 8");
+            const set = await cm1Set();
+            const baseline = await cm1Base();
+            for (const line of moved) {
+                const [tenant, p, kind] = line.split(" ");
+                const cand = set.captures.find((c) => c.tenant === tenant && c.path === p);
+                const stored = raw.captures.find((c) => c.tenant === tenant && c.path === p);
+                if (kind === "r3:robots") {
+                    assert.match(cand.body, /^User-agent: \*\nAllow: \/\nDisallow: \/cdn-cgi\/\n\nSitemap: https:\/\/[^\n]+\/sitemap\.xml$/, `${line}: served robots`);
+                    assert.equal(cand.body.replace("Disallow: /cdn-cgi/\n", ""), stored.body, `${line}: every former line kept`);
+                    continue;
+                }
+                const id = kind.slice(3);
+                const { html } = splitFlight(cand.body);
+                const els = [...html.matchAll(/<script id="([^"]+)" type="application\/ld\+json">([^<]*)<\/script>/g)];
+                assert.deepEqual(els.map((m) => m[1]), [id], `${line}: one JSON-LD element in the server HTML`);
+                const recorded = /"id":"(?:json-ld-schema|product-schema)","type":"application\/ld\+json","dangerouslySetInnerHTML":\{"__html":("(?:[^"\\]|\\.)*")\}/.exec(splitFlight(stored.body).flight);
+                assert.ok(recorded, `${line}: the stored capture holds the next/script JSON-LD`);
+                assert.equal(els[0][2], JSON.parse(recorded[1]).replace(/</g, "\\u003c"), `${line}: the JSON text equals the stored one`);
+                JSON.parse(els[0][2]);
+            }
+            // Controls: the stored (pre-slice) bodies as a candidate (no build: all three tenants), and the build's bodies
+            // with the HTML element cut out (the identity subjects commerce and content only: the catalog tenant is not one,
+            // its `/category/floors` payload rows vary between builds — F-CATALOG-RSC-ORDER, cm1-byte-identity/README.md),
+            // each compare different on exactly the moved URLs.
+            const r1 = moved.filter((l) => l.includes(" r1:"));
+            const urlsOf = (lines, tenantKey) => lines.filter((l) => l.startsWith(`${tenantKey} `)).map((l) => l.split(" ").slice(0, 2).join(" "));
+            for (const tenantKey of ["commerce", "content", "catalog"]) {
+                const old = compareTenant(baseline, raw, tenantKey).filter((r) => !r.same).map((r) => `${tenantKey} ${r.path}`);
+                assert.deepEqual(old, urlsOf(moved, tenantKey), `${tenantKey}: the pre-slice bodies differ from the derived expectation exactly on the moved URLs`);
+            }
+            // R2 (ruling BLOG-SEO-1-POST-RULE) on the running build: the post grid of the iso-a home wraps each card date
+            // in `<time dateTime="<ISO of the post's createdAt>">` with the same text (fixture posts, newest first).
+            const isoHome = await request({ port: server.port, path: "/", host: ISO_HOST_A });
+            assert.deepEqual([...splitFlight(isoHome.body).html.matchAll(/<div class="mt-4 pt-4 border-t border-border\/50 flex items-center gap-2 text-xs text-muted-foreground"><time dateTime="([^"]+)">([^<]+)<\/time>/g)].map((m) => [m[1], m[2] === new Date(m[1]).toLocaleDateString()]),
+                [["2026-02-01T00:00:00.000Z", true], ["2026-01-01T00:00:00.000Z", true], ["2026-01-01T00:00:00.000Z", true]], "iso-a /: three card dates as <time dateTime>, same text");
+            for (const tenantKey of ["commerce", "content"]) {
+                const cut = { ...set, captures: set.captures.map((c) => ({ ...c, body: c.body.replace(/<script id="(?:json-ld-schema|product-schema)" type="application\/ld\+json">[^<]*<\/script>/, "") })) };
+                const missing = compareTenant(baseline, cut, tenantKey).filter((r) => !r.same).map((r) => `${tenantKey} ${r.path}`);
+                assert.deepEqual(missing, urlsOf(r1, tenantKey), `${tenantKey}: a missing element is reported`);
+            }
+        });
 
         // The bound mutation (CM1-A1 step 3, review-0 CM1-ORACLE): rewiring which component an element mounts MUST
         // change the canonical body — both by pointing the element at another client row (the reviewer's in-memory
@@ -1904,21 +1966,21 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
         const LOC1_EN_MOVE = { category: 4, row: "LOC1E-ROOT-LAYOUT", lang: "en" };
         /** The start of a `__next_error__` shell (the 307 handoffs, the 404 landings): category 4's error-shell predicate. */
         const ERROR_SHELL = '<!DOCTYPE html><html id="__next_error__">';
-        const loc1BeforeSet = async () => (loc1Before ??= await readLanding1ExpectedCaptures(path.join(LOC1_DIR, LOC1_SLICE, "before")));
+        const loc1BeforeSet = async () => (loc1Before ??= await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, LOC1_SLICE, "before")));
         const loc1Json = async (file) => JSON.parse(await readFile(path.join(LOC1_DIR, LOC1_SLICE, file), "utf8"));
         let loc1eBefore, cq1Cand, cq1Before, ct1Cand, ct1Before, cvg1Before;
         /** CDL-2: the cat-variant-gallery-1 record set (27fa7ca + its lists), read explicitly by the cvg1-text-removal-*
          *  rows (they pin CVG1's listed text removal against ITS start commit) and, for `cq1RoNone`, by cq1-quote-channels. */
-        const cvg1BeforeSet = async () => (cvg1Before ??= await readLanding1ExpectedCaptures(path.join(LOC1_DIR, "variant-gallery-1", "before")));
+        const cvg1BeforeSet = async () => (cvg1Before ??= await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, "variant-gallery-1", "before")));
         const cvg1Json = async (file) => JSON.parse(await readFile(path.join(LOC1_DIR, "variant-gallery-1", file), "utf8"));
         /** CAT-VARIANT-GALLERY-1: the cat-theme-1 record set (0865ac6), read explicitly by the ct1-* rows (the current set
          *  is variant-gallery-1). */
-        const ct1BeforeSet = async () => (ct1Before ??= await readLanding1ExpectedCaptures(path.join(LOC1_DIR, "theme-1", "before")));
+        const ct1BeforeSet = async () => (ct1Before ??= await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, "theme-1", "before")));
         /** CAT-THEME-1: the cat-quote-1 record set (29a2282), read explicitly by the cq1-* rows (the current set is variant-gallery-1). */
-        const cq1BeforeSet = async () => (cq1Before ??= await readLanding1ExpectedCaptures(path.join(LOC1_DIR, "quote-1", "before")));
+        const cq1BeforeSet = async () => (cq1Before ??= await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, "quote-1", "before")));
         /** This run's captures of the CT1 tenants (fixtures.mjs `CT1`, requests `CT1_REQUESTS`). */
         const ct1Set = async () => (ct1Cand ??= await captureRequests(request, server.port, Object.values(CT1_REQUESTS).flat()));
-        const loc1eBeforeSet = async () => (loc1eBefore ??= await readLanding1ExpectedCaptures(path.join(LOC1_DIR, "1e", "before")));
+        const loc1eBeforeSet = async () => (loc1eBefore ??= await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, "1e", "before")));
         const loc1eJson = async (file) => JSON.parse(await readFile(path.join(LOC1_DIR, "1e", file), "utf8"));
         /** This run's captures of the CQ1 tenants (fixtures.mjs `CQ1`, requests `CQ1_REQUESTS`). */
         const cq1Set = async () => (cq1Cand ??= await captureRequests(request, server.port, Object.values(CQ1_REQUESTS).flat()));
@@ -3835,7 +3897,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
         // EVERY variant d9999d2 produced in 60 requests (`<file>.variant-<n>`), and each of 8 live responses must equal ONE
         // of them exactly under category 4 — nothing is masked for the race.
         test("(loc1e-404-document) the 404 landings of a known tenant, the RO copy and a missing tenant: a d9999d2 shell, and a payload whose root 404 boundary is the document <html lang=\"en\"><body class> + Next's 404", async () => {
-            const before = await readLanding1ExpectedCaptures(path.join(LOC1_DIR, "1e", "before-404"));
+            const before = await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, "1e", "before-404"));
             // locale-1e.md § 18: a 404 shell's [siteId] resources are anchored to the live 200 pages captured by this run
             // from the same build and server (the en-US set); the 404 probe set itself holds only the 404 response.
             const reference = liveSiteIdReference(await loc1EnSet());
@@ -5136,7 +5198,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
         test("(np1-bootstrap-chunks) every chunk the _R_ bootstrap of every document the suite served lists is in the build's static output and answers 200; a plain GET without the bootstrap where its stored baseline has one fails; a bad chunk is reported, also in a response of the HC1, CC1, SL1A and BPF1 rows", async () => {
             const hasBootstrap = (body) => /<script id="_R_">/.test(body);
             const cdl2 = await loc1BeforeSet();
-            const before404 = await readLanding1ExpectedCaptures(path.join(LOC1_DIR, "1e", "before-404"));
+            const before404 = await readBlogSeo1ExpectedCaptures(path.join(LOC1_DIR, "1e", "before-404"));
             const baseline = new Map();
             for (const r of [...Object.values(EN_US_REQUESTS), ...Object.values(LOC1_REQUESTS), ...Object.values(CQ1_REQUESTS), ...Object.values(CT1_REQUESTS)].flat()) {
                 const b = cdl2.captures.find((x) => x.tenant === r.tenant && x.path === r.path);

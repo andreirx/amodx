@@ -8,7 +8,6 @@
 // SitePage.tsx. This route is the older by-ID URL and is kept working unchanged.
 import { getTenantConfig, getProductById } from "@/lib/dynamo";
 import { notFoundOrHandoff } from "@/lib/not-found-handoff";
-import Script from "next/script";
 import { Metadata } from "next";
 import { isCatalogMode, resolveLocaleStrings } from "@amodx/shared";
 
@@ -94,10 +93,11 @@ export async function ProductByIdPage({ siteId, productId, preview, cacheable }:
 
     return (
         <div className="max-w-4xl mx-auto py-12 px-6">
-            <Script
+            {/* BLOG-SEO-1 R1: a plain element in the server HTML; `<` escaped (see SitePage.tsx). */}
+            <script
                 id="product-schema"
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
             />
 
             {product.status === 'draft' && (

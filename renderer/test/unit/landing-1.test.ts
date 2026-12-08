@@ -67,8 +67,13 @@ function addExpectedMarkers(html: string) {
         .replace('<div class="bg-primary text-primary-foreground text-xs py-2 px-4"', '<div class="bg-primary text-primary-foreground text-xs py-2 px-4 site-top-bar"')
         .replace('<div class="hidden md:block bg-background/80 backdrop-blur border-b text-sm"', '<div class="hidden md:block bg-background/80 backdrop-blur border-b text-sm site-commerce-bar"')
         .replace('<nav class="border-b bg-background/80 backdrop-blur"', '<nav class="border-b bg-background/80 backdrop-blur site-navbar"')
-        .replace(/<footer class="(border-t py-12 bg-muted(?:\/30)?)"/, '<footer class="$1 site-footer"');
+        .replace(/<footer class="(border-t py-12 bg-muted(?:\/30)?)"/, '<footer class="$1 site-footer"')
+        // BLOG-SEO-1 R1 (docs/slices/blog-seo-1.md § 11): the content page's JSON-LD is a plain element the server writes
+        // as the first child of <main> (the frozen capture rendered `next/script`, mocked here to write nothing). Frozen
+        // literal, the same object for the three cases; not computed from production code.
+        .replace(/(<main class="[^"]*">)/, '$1' + BLOG_SEO_1_JSON_LD);
 }
+const BLOG_SEO_1_JSON_LD = '<script id="json-ld-schema" type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Landing page","url":"https://landing.test/about"}</script>';
 const NAV_RULE = ".site-top-bar, .site-commerce-bar, .site-navbar { display: none !important; }";
 const FOOTER_RULE = ".site-footer { display: none !important; }";
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
@@ -84,7 +89,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); document.body.innerHTM
 
 describe("LANDING-1 — chrome-only page switches", () => {
     for (const kind of Object.keys(cases) as (keyof typeof cases)[]) {
-        it(`A1 ${kind}: switches off — only exact root classes differ from the frozen before HTML`, async () => {
+        it(`A1 ${kind}: switches off — only exact root classes and the BLOG-SEO-1 JSON-LD element differ from the frozen before HTML`, async () => {
             const html = await render(kind);
             expect(html).toBe(addExpectedMarkers(before[kind]));
             expect(rules(parse(html))).toEqual([]);

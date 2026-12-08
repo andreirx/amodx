@@ -27,7 +27,6 @@ import Link from "next/link";
 import { CommentsSection } from "@/components/CommentsSection";
 import { ThemeInjector } from "@/components/ThemeInjector";
 import { SocialShare } from "@/components/SocialShare";
-import Script from "next/script";
 import { CartPageView } from "@/components/CartPageView";
 import { CheckoutPageView } from "@/components/CheckoutPageView";
 import { AccountPageView } from "@/components/AccountPageView";
@@ -45,6 +44,7 @@ import { isEditorial, cardCategoriesOf } from "@/components/site-page/commerce-p
 import { ConfirmationPageView, OrderTrackingView } from "@/components/site-page/order-views";
 import { CategoryPageView, ShopPageView, SearchPageView } from "@/components/site-page/listing-views";
 import { ProductPageView } from "@/components/site-page/product-page";
+import { effectiveSchemaType } from "@/components/site-page/metadata";
 
 export type { SiteQuery, SitePageInput } from "@/components/site-page/input";
 
@@ -318,14 +318,11 @@ export async function SitePage({ siteId, slug, preview, basePath, sessionToken, 
     const hasAccess = isPublic || isAuthenticated;
 
     // --- SCHEMA GENERATOR ---
-    const globalSchemaType = config.schemaType || "Organization";
-    const pageSchemaType = content.schemaType;
-
     // 1. Determine the Entity Type
     // If it's the homepage ('/'), we use the Global Type (e.g. SoftwareApplication)
     // If it's an internal page, we default to WebPage unless overridden (e.g. Article)
-    const isHome = slugPath === '/';
-    const effectiveType = pageSchemaType || (isHome ? globalSchemaType : 'WebPage');
+    // BLOG-SEO-1: one function with the page metadata (an `Article` page is a post there: og:type article).
+    const effectiveType = effectiveSchemaType(content.schemaType, config.schemaType, slugPath);
     const canonicalUrl = normalizePageAddressOrKeepRaw(config.domain, slugPath);
 
     let jsonLd: any = {
@@ -350,7 +347,9 @@ export async function SitePage({ siteId, slug, preview, basePath, sessionToken, 
             "image": content.featuredImage ? [content.featuredImage] : [],
             "datePublished": content.createdAt,
             "dateModified": content.updatedAt || content.createdAt,
-            "author": { "@type": "Person", "name": content.author || config.name }
+            // BLOG-SEO-1 (ruling after review 2, F-BSEO1-AUTHOR-ID): the tenant is the publisher of its own pages.
+            // `content.author` holds the creator's user id (or an importer marker), never a public name: not printed.
+            "author": { "@type": "Organization", "name": config.name }
         };
     } else if (effectiveType === 'Organization' || effectiveType === 'LocalBusiness') {
         jsonLd = {
@@ -421,11 +420,12 @@ export async function SitePage({ siteId, slug, preview, basePath, sessionToken, 
 
     return (
         <main className={isEditorial(config) ? "py-[var(--section-gap)] relative" : "py-12 relative"}>
-            {/* SCHEMA INJECTION */}
-            <Script
+            {/* SCHEMA INJECTION. BLOG-SEO-1 R1: a plain element, so the server HTML holds it (`next/script` wrote none on the
+                server; the browser added it after hydration). `<` → `\u003c` (a JSON escape): page text cannot close the element. */}
+            <script
                 id="json-ld-schema"
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
             />
 
             {/* A. Apply Color Overrides (if any) */}

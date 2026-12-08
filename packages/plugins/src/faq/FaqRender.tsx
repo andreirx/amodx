@@ -20,10 +20,11 @@ export function FaqRender({ attrs }: { attrs: any }) {
 
     return (
         <section className="py-16 max-w-3xl mx-auto px-6">
-            {/* Inject Schema for SEO */}
+            {/* Inject Schema for SEO. BLOG-SEO-1 R1: `<` → `\u003c` (a JSON escape), so an answer holding `</script>` cannot
+                close the element. */}
             <script
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }}
             />
 
             <h2 className="text-3xl font-bold mb-10 text-center">{attrs.headline}</h2>
