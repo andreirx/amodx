@@ -3,7 +3,7 @@ import { db, TABLE_NAME } from "../lib/db.js";
 import { orderRef } from "../lib/commerce-db.js";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
-import { PaymentStatusSchema, paymentTransition, type PaymentStatus } from "@amodx/shared";
+import { PaymentStatusSchema, paymentTransition, type PaymentStatus, type PaymentHistoryEntry } from "@amodx/shared";
 import { AuthorizerContext } from "../auth/context.js";
 import { requireRole } from "../auth/policy.js";
 import { publishAudit } from "../lib/events.js";
@@ -49,6 +49,9 @@ const _handler: Handler = async (event) => {
         // PAY-1: the payment state is a transition, not a field. One concern per request.
         if (body.paymentStatus !== undefined) {
             return await changePaymentStatus({ tenantId, id, body, auth, ip: event.requestContext.http.sourceIp });
+        }
+        if (body.internalNote !== undefined) {
+            return answer(400, { error: "internalNote requires paymentStatus" });
         }
 
         const now = new Date().toISOString();
@@ -104,6 +107,8 @@ const _handler: Handler = async (event) => {
  * request, reads the order, applies `paymentTransition`, writes conditionally on the state read, then writes the
  * audit entry and (pending → paid only) sends the `paid` mail. The optional note is for that mail only;
  * it is not stored. A refund note is validated but otherwise unused (CMRC4-PAYMENT-NOTE = C).
+ * PAYMENT-NOTE-1: the separate internalNote is stored only in paymentHistory, appended in that same conditional
+ * update. No entry for a no-op/refusal. Neither the internal note nor history goes into mail or the audit event.
  * A later consumer of "the order was paid" (invoice-1,
  * voucher-1) attaches after the audit entry. Throws only on an unexpected dependency failure (the handler answers 500).
  */
@@ -114,12 +119,16 @@ async function changePaymentStatus(args: {
 
     const requested = PaymentStatusSchema.safeParse(body.paymentStatus);
     if (!requested.success) return answer(400, { error: `paymentStatus must be one of: ${PAYMENT_STATUSES.join(", ")}` });
-    if (Object.keys(body).some((k) => k !== "paymentStatus" && k !== "note")) {
+    if (Object.keys(body).some((k) => k !== "paymentStatus" && k !== "note" && k !== "internalNote")) {
         return answer(400, { error: "Send the payment state alone: paymentStatus and an optional note." });
     }
     const note = body.note;
     if (note !== undefined && (typeof note !== "string" || note.length > NOTE_MAX)) {
         return answer(400, { error: `note must be text of at most ${NOTE_MAX} characters` });
+    }
+    const internalNote = body.internalNote;
+    if (internalNote !== undefined && (typeof internalNote !== "string" || internalNote.length > NOTE_MAX)) {
+        return answer(400, { error: `internalNote must be text of at most ${NOTE_MAX} characters` });
     }
     const next = requested.data;
 
@@ -144,10 +153,11 @@ async function changePaymentStatus(args: {
     }
 
     const now = new Date().toISOString();
+    const entry: PaymentHistoryEntry = { status: next, timestamp: now, note: internalNote?.trim() || null };
     // The time attribute of the state reached. `apply` happens only for pending → paid and paid → refunded.
     const timeAttribute = next === "paid" ? "paidAt" : "refundedAt";
     const names: Record<string, string> = { "#paymentStatus": "paymentStatus", "#updatedAt": "updatedAt", [`#${timeAttribute}`]: timeAttribute };
-    const values: Record<string, unknown> = { ":next": next, ":now": now };
+    const values: Record<string, unknown> = { ":next": next, ":now": now, ":emptyHistory": [], ":paymentEntry": [entry] };
     let condition = "attribute_exists(SK) AND attribute_not_exists(#paymentStatus)";
     if (previousRead !== undefined) {
         condition = "attribute_exists(SK) AND #paymentStatus = :previous";
@@ -157,7 +167,7 @@ async function changePaymentStatus(args: {
     try {
         await db.send(new UpdateCommand({
             ...orderRef(tenantId, id),
-            UpdateExpression: `SET #paymentStatus = :next, #updatedAt = :now, #${timeAttribute} = :now`,
+            UpdateExpression: `SET #paymentStatus = :next, #updatedAt = :now, #${timeAttribute} = :now, paymentHistory = list_append(if_not_exists(paymentHistory, :emptyHistory), :paymentEntry)`,
             ConditionExpression: condition,
             ExpressionAttributeNames: names,
             ExpressionAttributeValues: values,

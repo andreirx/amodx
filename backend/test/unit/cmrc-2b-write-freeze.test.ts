@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { readFileSync } from "fs";
 import * as path from "path";
-import { cutoverExpectation, GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize, type ScenarioTrace } from "./cmrc-1-command-trace.js";
+import { paymentHistoryExpectation, GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize, type ScenarioTrace } from "./cmrc-1-command-trace.js";
 
 /**
  * CMRC-2B (docs/slices/cmrc-2b.md § Proofs) — the write freeze in the five writers W1-W5, and the readers.
@@ -36,7 +36,7 @@ vi.mock("../../src/lib/recaptcha.js", () => ({
 }));
 
 const VARIABLE = "COMMERCE_WRITE_FREEZE_TENANTS";
-const golden = cutoverExpectation(readFileSync(path.join(__dirname, GOLDEN_FILE), "utf8"));
+const golden = paymentHistoryExpectation(readFileSync(path.join(__dirname, GOLDEN_FILE), "utf8"));
 const goldenText = serialize(golden);
 
 const WRITERS = ["createOrder", "updateOrderStatus", "updateOrder", "updateCustomer", "publicUpdateCustomer"] as const;

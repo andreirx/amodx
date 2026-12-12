@@ -477,7 +477,7 @@ pending → paid → refunded        (refunded is final)
 | refunded | refused: "A refunded order cannot change its payment state." | refused (same text) | no-op |
 
 **Who changes it**: a user with role `EDITOR` or `TENANT_ADMIN` (or `GLOBAL_ADMIN`) of the tenant, through
-`PUT /orders/{id}` with body `{ "paymentStatus": "paid" | "refunded", "note"?: string ≤ 500 }` and no other field. In
+`PUT /orders/{id}` with body `{ "paymentStatus": "paid" | "refunded", "note"?: string ≤ 500, "internalNote"?: string ≤ 500 }` and no other field. In
 the admin: the order page, Payment card, "Mark as paid" (state `pending`, or the field absent) / "Mark as refunded"
 (state `paid`), with a confirmation; no button for `refunded` or an invalid stored value. Online payment (`pay-2`) is not built; nothing changes the state automatically.
 
@@ -486,21 +486,34 @@ the admin: the order page, Payment card, "Mark as paid" (state `pending`, or the
 | Case | Answer | Effect |
 |---|---|---|
 | value not `pending`/`paid`/`refunded` | 400 | the order is not read |
-| another field than `note`, or `note` not text / > 500 characters | 400 "Send the payment state alone…" / note text | none |
+| another field than `note` / `internalNote`, or either note not text / > 500 raw characters | 400 "Send the payment state alone…" / field-specific error | none |
 | order not found (or another tenant's id) | 404 | none |
 | stored value outside the enum, `null` included (written by the field patch before `pay-1`) | 409 with the stored value | none |
 | refused | 409 `{ error: <reason>, paymentStatus: <current> }` | none |
 | no-op (same state) | 200 "Payment status unchanged" | none: no write, no audit, no mail |
-| apply | 200 "Payment status updated" | one `UpdateCommand` conditional on the state read (`#paymentStatus = :previous`, or `attribute_not_exists` when the field was absent) and `attribute_exists(SK)`; sets `paymentStatus`, `updatedAt` and `paidAt` or `refundedAt` (ISO time) |
+| apply | 200 "Payment status updated" | one `UpdateCommand` conditional on the state read (`#paymentStatus = :previous`, or `attribute_not_exists` when the field was absent) and `attribute_exists(SK)`; sets `paymentStatus`, `updatedAt` and `paidAt` or `refundedAt` (ISO time), and appends one `paymentHistory` entry in that same conditional update |
 | the condition fails (another change between read and write) | 409 "The payment state changed; read the order again." | none: no audit, no mail |
 
 On apply: audit entry `UPDATE_ORDER_PAYMENT` (actor email, title = order number, details `{ previous, next }`).
 CMRC-4: neither payment nor status audit includes the UUID or note. Status history keeps the note.
-A payment note is used for paid mail only, not stored; refund notes are validated but otherwise unused.
+The legacy `note` is used for paid mail only, not stored; legacy refund notes are validated but otherwise unused.
+
+**Private payment notes (`payment-note-1`, PROTOTYPE; operator gates pending).** The separate `internalNote` is
+admin-only: optional text, raw length ≤ 500, stored trimmed (absent/blank → null). It requires `paymentStatus`;
+without it, the whole request is refused 400 `internalNote requires paymentStatus`, even beside a valid field patch.
+Each applied transition appends `{ status, timestamp, note }` to `paymentHistory` using
+`list_append(if_not_exists(paymentHistory, :emptyHistory), :paymentEntry)` in the SAME conditional UpdateItem.
+No initial pending entry, no historical backfill, no no-op/refusal entry; a failed condition stores nothing.
+The admin Payment card supplies this input for both actions and shows history newest first. Old orders show
+"No payment history recorded." Legacy `internalNotes` remains a separate, overwriteable string.
+Neither `internalNote` nor `paymentHistory` goes to mail, audit or public `statusHistory`. The public order GET
+explicitly removes `paymentHistory`; the three renderer-key reads retain their fixed field lists/projections.
+Admin order GET and MCP `get_order` return the whole order, including this private history (allowed). No new tool.
+Deploy and rollback must retain the public filter whenever stored entries exist; see [slice](slices/payment-note-1.md).
 On `pending → paid` only: the `paid` order mail (see Email Templates). No mail on a refund. A mail failure is logged and
 does not fail the request. The Lambda `UpdateOrderFunc` has the sender (`SES_FROM_EMAIL`) and `ses:SendEmail` on the
 sender identity (`infra/lib/api-commerce.ts`). A request without `paymentStatus` is the field patch of before (tracking number, internal
-notes, estimated delivery date), unchanged.
+notes, estimated delivery date), unchanged unless `internalNote` is supplied without a payment state (refused).
 
 ## Email Templates
 

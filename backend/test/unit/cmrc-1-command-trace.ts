@@ -523,3 +523,23 @@ export function cutoverExpectation(goldenText: string) {
     }
     return golden as { scenarios: Record<string, ScenarioTrace> };
 }
+
+/** PAYMENT-NOTE-1: expected-side-only delta, shared by the trace and freeze preservation tests.
+ * Fixed payment update shape; reject two copies of this derivation or rewriting the stored capture. */
+export function paymentHistoryExpectation(goldenText: string) {
+    const golden = cutoverExpectation(goldenText);
+    for (const scenario of Object.values(golden.scenarios)) {
+        if (scenario.handler !== "updateOrder") continue;
+        for (const effect of scenario.effects) {
+            if (effect.kind !== "dynamodb" || effect.command !== "UpdateCommand") continue;
+            const input = effect.input as { UpdateExpression: string; ExpressionAttributeValues: Record<string, unknown> };
+            if (!input.UpdateExpression.startsWith("SET #paymentStatus = :next,")) continue;
+            input.UpdateExpression += ", paymentHistory = list_append(if_not_exists(paymentHistory, :emptyHistory), :paymentEntry)";
+            input.ExpressionAttributeValues[":emptyHistory"] = [];
+            input.ExpressionAttributeValues[":paymentEntry"] = [{
+                status: input.ExpressionAttributeValues[":next"], timestamp: TRACE_TIME, note: null,
+            }];
+        }
+    }
+    return golden;
+}

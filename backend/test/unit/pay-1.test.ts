@@ -81,10 +81,10 @@ describe("PAY-1 — allowed transitions", () => {
         expect(updates()[0].input).toEqual({
             TableName: "test-commerce",
             Key: ORDER_KEY,
-            UpdateExpression: "SET #paymentStatus = :next, #updatedAt = :now, #paidAt = :now",
+            UpdateExpression: "SET #paymentStatus = :next, #updatedAt = :now, #paidAt = :now, paymentHistory = list_append(if_not_exists(paymentHistory, :emptyHistory), :paymentEntry)",
             ConditionExpression: "attribute_exists(SK) AND #paymentStatus = :previous",
             ExpressionAttributeNames: { "#paymentStatus": "paymentStatus", "#updatedAt": "updatedAt", "#paidAt": "paidAt" },
-            ExpressionAttributeValues: { ":next": "paid", ":now": NOW, ":previous": "pending" },
+            ExpressionAttributeValues: { ":next": "paid", ":now": NOW, ":previous": "pending", ":emptyHistory": [], ":paymentEntry": [{ status: "paid", timestamp: NOW, note: null }] },
         });
 
         expect(mockAudit).toHaveBeenCalledTimes(1);
@@ -113,8 +113,8 @@ describe("PAY-1 — allowed transitions", () => {
         expect(updates()).toHaveLength(1);
         const input = updates()[0].input;
         expect(input.ConditionExpression).toBe("attribute_exists(SK) AND attribute_not_exists(#paymentStatus)");
-        expect(input.ExpressionAttributeValues).toEqual({ ":next": "paid", ":now": NOW });
-        expect(input.UpdateExpression).toBe("SET #paymentStatus = :next, #updatedAt = :now, #paidAt = :now");
+        expect(input.ExpressionAttributeValues).toEqual({ ":next": "paid", ":now": NOW, ":emptyHistory": [], ":paymentEntry": [{ status: "paid", timestamp: NOW, note: null }] });
+        expect(input.UpdateExpression).toBe("SET #paymentStatus = :next, #updatedAt = :now, #paidAt = :now, paymentHistory = list_append(if_not_exists(paymentHistory, :emptyHistory), :paymentEntry)");
         expect(mockAudit).toHaveBeenCalledTimes(1);
         expect(mockAudit.mock.calls[0][0].details).toStrictEqual({ previous: "pending", next: "paid" });
         expect(sesSend).toHaveBeenCalledTimes(1);
@@ -126,7 +126,7 @@ describe("PAY-1 — allowed transitions", () => {
         expect(res.statusCode).toBe(200);
         expect(updates()).toHaveLength(1);
         expect(updates()[0].input).toMatchObject({
-            UpdateExpression: "SET #paymentStatus = :next, #updatedAt = :now, #refundedAt = :now",
+            UpdateExpression: "SET #paymentStatus = :next, #updatedAt = :now, #refundedAt = :now, paymentHistory = list_append(if_not_exists(paymentHistory, :emptyHistory), :paymentEntry)",
             ExpressionAttributeNames: { "#refundedAt": "refundedAt" },
             ExpressionAttributeValues: { ":next": "refunded", ":previous": "paid" },
         });

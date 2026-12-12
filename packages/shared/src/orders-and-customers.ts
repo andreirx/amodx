@@ -65,6 +65,14 @@ export const StatusHistorySchema = z.object({
 export const PaymentStatusSchema = z.enum(["pending", "paid", "refunded"]);
 export type PaymentStatus = z.infer<typeof PaymentStatusSchema>;
 
+/** PAYMENT-NOTE-1: admin-only, one entry per applied payment transition; never customer statusHistory or mail. */
+export const PaymentHistoryEntrySchema = z.object({
+    status: PaymentStatusSchema,
+    timestamp: z.string(),
+    note: z.string().nullable(),
+});
+export type PaymentHistoryEntry = z.infer<typeof PaymentHistoryEntrySchema>;
+
 export const OrderSchema = z.object({
     id: z.string(),
     tenantId: z.string(),
@@ -84,6 +92,7 @@ export const OrderSchema = z.object({
     couponDiscount: z.string().default("0"),
     paymentMethod: z.enum(["cash_on_delivery", "bank_transfer"]).default("cash_on_delivery"),
     paymentStatus: PaymentStatusSchema.default("pending"),
+    paymentHistory: z.array(PaymentHistoryEntrySchema).default([]),
     requestedDeliveryDate: z.string().optional(),
     estimatedDeliveryDate: z.string().optional(),
     trackingNumber: z.string().optional(),

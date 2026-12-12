@@ -599,9 +599,19 @@ word has these known limits:
 - **F-CMRC2A-AUDIT — decision closed 2026-12-12 (CMRC-4):** new order events omit UUID and note;
   see [operator ruling C](slices/cmrc-4.md). Historical `AUDIT#` rows still contain test-order references
   and possibly free text. Discard does not remove them. Do not treat restarted numbers as unique across cutover.
-- **F-CMRC4-PAYMENT-NOTE-UNSTORED:** the API accepts a note, uses it only for paid mail and ignores it on
-  refund. If retention is needed, specify a private order attribute and disclosure rule first (public GET
-  passes through most fields); alternatively refuse refund notes under a revised API contract.
+- **F-CMRC4-PAYMENT-NOTE-UNSTORED — implementation closed 2026-12-12, operator gates pending:**
+  [payment-note-1](slices/payment-note-1.md) adds `internalNote`, atomically stored per applied transition in
+  admin-only `paymentHistory`, filtered from public GET. Legacy `note` intentionally stays mail-only; no backfill.
+- **F-PAYMENT-NOTE1-PUBLIC-DENY-LIST:** public-get explicitly removes paymentHistory, internalNotes and keys,
+  but still passes other attributes through. Any later private attribute must audit this path before writing it.
+  A full public allow-list contract (which changes legacy response-field evolution) is proposed for cmrc-5 (not allocated here).
+- **F-PAYMENT-NOTE1-STATUS-DESCRIPTION:** MCP update_order_status describes its `note` as internal, but the
+  status handler stores it in public statusHistory and mails it. Correct the description in a status/MCP slice;
+  no status behavior change here. Payment internalNote does not use this tool or history.
+- **F-PAYMENT-NOTE1-LIVE-PROOF:** no deployed payment-note/browser/SES or real DynamoDB proof by builder.
+  Operator must verify private readback, public filtering and the stack update/rollback freeze before release.
+  No editing/deletion/search or backfill is provided, per non-scope. Full rollback to the old public reader is
+  unsafe after history exists; keep the filter or fix forward (slice deployment notes).
 - **CMRC-4 residuals:** main SYSTEM mail hashes are guessable and the new key starts a fresh hourly budget.
   Create retains main read/write for catalog, coupon and mail; download reads main metadata/products.
   Status and payment still have main read/write although today only tenant reads are needed. Narrow separately.

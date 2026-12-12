@@ -986,18 +986,24 @@ Legacy main copies remain readable until CMRC-6. Both hashes are SHA-256 hex of 
   500); an old body without line totals is one line of the `subtotal`; it passes no customer count.
 - **Payment state (PAY-1, record `docs/slices/pay-1.md`):** `PUT /orders/{id}` (`orders/update.ts`) with
   `paymentStatus` in the body is a transition, not a field: `changePaymentStatus` validates the body (enum; only
-  `paymentStatus` and an optional `note` ≤ 500 characters, else 400), reads the order (tenant key; absent → 404),
+  `paymentStatus`, optional legacy `note` and private `internalNote`, each ≤ 500 raw characters, else 400), reads the order (tenant key; absent → 404),
   applies the shared `paymentTransition` (refused → 409 with the reason and the current state; no-op → 200, nothing
   written), then sends ONE `UpdateCommand` conditional on `attribute_exists(SK)` and the state read
   (`#paymentStatus = :previous`, or `attribute_not_exists` when the field was absent) that sets `paymentStatus`,
-  `updatedAt` and `paidAt`/`refundedAt`; a failed condition → 409. After the write: audit `UPDATE_ORDER_PAYMENT`
+  `updatedAt` and `paidAt`/`refundedAt` and appends `paymentHistory` in the same update (PAYMENT-NOTE-1); a failed condition → 409. After the write: audit `UPDATE_ORDER_PAYMENT`
   and, on `pending → paid` only, the `paid` order mail (template `orderEmailConfig.templates.paid`, else the default
   of `lib/order-email.ts`; sender, recipients and failure handling of `update-status.ts`). The function
   `UpdateOrderFunc` has `SES_FROM_EMAIL` and `ses:SendEmail` on the sender identity since PAY-1 revision 1
   (`infra/lib/api-commerce.ts`, pinned by `(pay1-1)`/`(pay1-2)` in `infra/test/amodx-stack.test.ts`); without the
   variable the handler sends no mail. A stored value outside the enum, `null` included → 409 (no write). A body without `paymentStatus` is the field patch of before (`trackingNumber`,
-  `internalNotes`, `estimatedDeliveryDate`), byte for byte. This handler's 500 answers the fixed "Internal error"
-  and logs `[orders/update] Error:`. Future consumers of "the order was paid" attach in `changePaymentStatus` after
+  `internalNotes`, `estimatedDeliveryDate`), byte for byte unless internalNote is supplied without a payment state. This handler's 500 answers the fixed "Internal error"
+  and logs `[orders/update] Error:`. `internalNote` without `paymentStatus` refuses the whole patch (400).
+  The private history entry (shared PaymentHistoryEntry) is `{ status, timestamp, note }`; internalNote is trimmed,
+  blank/absent → null. No entry for creation/no-op/refusal. `public-get.ts` removes paymentHistory as well as
+  internalNotes/PK/SK; renderer-key projections stay unchanged. No private note in mail, audit or statusHistory.
+  Tests: payment-note-1.test.ts (stateful conditional-write double), payment-note-1-privacy.test.ts (customer reads),
+  shared payment-note-1.test.ts and admin OrderDetail.markup.test.ts. PROTOTYPE pending operator gates.
+  Future consumers of "the order was paid" attach in `changePaymentStatus` after
   the audit entry.
 - **Order line price (ORDER-PRICE-1, record `docs/slices/order-price-1.md`):** `orders/create.ts` charges each line by
   the shared `linePrice` (`@amodx/shared`) from the STORED product — the rule the product page and the cart show
@@ -1137,7 +1143,8 @@ files, all credential-free:
   re-pointing (`a78c006`), written by `cmrc-1-command-trace.capture.test.ts` (skipped unless `CAPTURE_GOLDEN_TO` is
   set; procedure in its header). **A failure means a command or an answer changed. Do not capture the golden again to
   make it pass:** a slice that changes one of these commands on purpose states the exact difference and captures a
-  new golden from a worktree of its own base commit. `cmrc-4` derives only five kinds’ table names, the mail key and two audit payloads on the expected side (`cutoverExpectation`).
+  new golden from a worktree of its own base commit. `cmrc-4` derives only five kinds’ table names, the mail key and two audit payloads on the expected side (`cutoverExpectation`). PAYMENT-NOTE-1 additionally derives only payment update expression/values
+  (`paymentHistoryExpectation`, shared with freeze tests); the stored capture is not rewritten.
 - `test/unit/cmrc-1-commerce-db.test.ts` — each reference of `lib/commerce-db.ts` yields the stored key format
   (written in the test as literals) and the bound table; prefix list and missing binding.
 - `test/unit/cmrc-1-key-ownership.test.ts` — parses every source file under `backend/src`, `renderer/src` and
@@ -1183,7 +1190,7 @@ files, all credential-free:
   answers 503 `commerceFrozen`, except the five scenarios refused before the guard position (listed by name: they pin
   each guard's position), and the origin check and reCAPTCHA decision of `orders/create.ts` are not reached; an
   unreadable list → the same; every reader scenario equals the golden; other tenants, an empty and an absent variable
-  → the whole trace equals the CMRC-4 derived golden byte for byte (it does not capture a golden). The second tests the parsing
+  → the whole trace equals the CMRC-4 + PAYMENT-NOTE-1 derived golden byte for byte (it does not capture a golden). The second tests the parsing
   rules and the refusal; the third shows the three `/customer/*` reads answer a listed tenant.
 
 **The reserved-word guard (PROJECTION-RESERVED-1, `docs/slices/projection-reserved-1.md`).** The test doubles do not

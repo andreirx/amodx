@@ -231,8 +231,12 @@ src/
     │                           #   Payment card offers "Mark as paid" (pending, or field absent) or "Mark as refunded"
     │                           #   (paid), none for refunded/null/other (paymentAction); confirm() (the text promises
     │                           #   no mail delivery), then PUT /orders/{id}
-    │                           #   { paymentStatus } and the order is read again; a 409 alerts the server's reason
+    │                           #   { paymentStatus, internalNote } and the order is read again; a 409 alerts the server's reason
     │                           #   (paymentErrorText). OrderDetail.test.ts: pure-logic tests of both helpers
+    │                           #   PAYMENT-NOTE-1 (PROTOTYPE): existing Payment card adds optional internalNote
+    │                           #   textarea for either action and admin-only paymentHistory (shared entry DTO).
+    │                           #   Draft clears on successful PUT or order/site navigation, stays on cancel/error.
+    │                           #   OrderDetail.markup.test.ts mounts real page/events over an HTTP double
     ├── OrderEmails.tsx         # Order mail templates per template key (TEMPLATE_KEYS: the 7 statuses + `paid`, PAY-1;
     │                           #   TEMPLATE_LABELS, TEMPLATE_DESCRIPTIONS, activeKey); the page's DEFAULT_TEMPLATES
     │                           #   text differs from backend getDefaultTemplates() (known)

@@ -4,6 +4,13 @@ Rewritten 2026-11-18 (the earlier text described 2026-10-15). `docs/ROADMAP.md` 
 
 ## In the worktree
 
+`payment-note-1` (2026-12-12): IMPLEMENTED: operator gates green, on staging, committed;
+[private payment history](docs/slices/payment-note-1.md). The admin submits a separate internalNote;
+each applied payment transition appends it to admin-only paymentHistory in the same conditional update.
+Public order GET removes it; renderer DTOs, customer status history, legacy mail note and audit stay unchanged.
+Not deployed. Backend public filtering and writer must ship together under the existing commerce write freeze;
+keep the public filter on rollback if entries exist.
+
 `blog-seo-1` (2026-12-08, approved at build 3, operator gates green, on staging, committed; `docs/slices/blog-seo-1.md`):
 site-audit follow-ups of a live tenant blog. Built: every JSON-LD block is in the server HTML (`<script
 type="application/ld+json">`, `<` escaped — content page, product page by slug and by id, `faq` block); a page whose

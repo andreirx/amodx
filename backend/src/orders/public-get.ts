@@ -26,7 +26,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
         }
 
         // Strip internal data before returning
-        const { internalNotes, PK, SK, ...orderSummary } = result.Item;
+        const { internalNotes, paymentHistory, PK, SK, ...orderSummary } = result.Item;
 
         return {
             statusCode: 200,

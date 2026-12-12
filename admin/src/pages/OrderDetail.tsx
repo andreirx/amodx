@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { PaymentHistoryEntry } from "@amodx/shared";
 import { useParams, useNavigate } from "react-router-dom";
 import { apiRequest, ApiError } from "@/lib/api";
 import { useTenant } from "@/context/TenantContext";
@@ -91,12 +92,14 @@ export default function OrderDetail() {
 
     // Payment management (PAY-1)
     const [updatingPayment, setUpdatingPayment] = useState(false);
+    const [paymentNote, setPaymentNote] = useState("");
 
     // Tracking management
     const [trackingNumber, setTrackingNumber] = useState("");
     const [savingTracking, setSavingTracking] = useState(false);
 
     useEffect(() => {
+        setPaymentNote("");
         if (currentTenant && id) loadOrder();
     }, [currentTenant?.id, id]);
 
@@ -138,8 +141,9 @@ export default function OrderDetail() {
         try {
             await apiRequest(`/orders/${id}`, {
                 method: "PUT",
-                body: JSON.stringify({ paymentStatus: next }),
+                body: JSON.stringify({ paymentStatus: next, internalNote: paymentNote }),
             });
+            setPaymentNote("");
             await loadOrder();
         } catch (e: unknown) {
             alert(paymentErrorText(e));
@@ -180,6 +184,7 @@ export default function OrderDetail() {
     const items = order.items || [];
     const statusHistory = order.statusHistory || [];
     const payment = paymentAction(order.paymentStatus);
+    const paymentHistory: PaymentHistoryEntry[] = order.paymentHistory || [];
 
     const subtotal = items.reduce((sum: number, item: any) => {
         const price = parseFloat(item.unitPrice || item.price || 0);
@@ -379,6 +384,22 @@ export default function OrderDetail() {
                                 </span>
                             </div>
                             {payment && (
+                                <>
+                                <div className="space-y-2">
+                                    <label htmlFor="payment-internal-note" className="font-medium">Internal payment note (optional)</label>
+                                    <Textarea
+                                        id="payment-internal-note"
+                                        aria-describedby="payment-internal-note-help"
+                                        value={paymentNote}
+                                        onChange={e => setPaymentNote(e.target.value)}
+                                        maxLength={500}
+                                        rows={3}
+                                        disabled={updatingPayment}
+                                    />
+                                    <p id="payment-internal-note-help" className="text-xs text-muted-foreground">
+                                        Admin only. Not sent by email or shown to the customer. Up to 500 characters.
+                                    </p>
+                                </div>
                                 <Button
                                     variant="outline"
                                     className="w-full"
@@ -388,7 +409,28 @@ export default function OrderDetail() {
                                     {updatingPayment ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                                     {payment.label}
                                 </Button>
+                                </>
                             )}
+                            <div className="border-t pt-3 space-y-2">
+                                <h3 className="font-medium">Payment History (admin only)</h3>
+                                {paymentHistory.length === 0 ? (
+                                    <p className="text-muted-foreground">No payment history recorded.</p>
+                                ) : (
+                                    <ol className="space-y-3">
+                                        {[...paymentHistory].reverse().map((entry, i) => (
+                                            <li key={i} className="space-y-1">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="font-medium">{entry.status}</span>
+                                                    <time dateTime={entry.timestamp} className="text-xs text-muted-foreground">
+                                                        {new Date(entry.timestamp).toLocaleString(currentTenant?.locale || "en-US")}
+                                                    </time>
+                                                </div>
+                                                {entry.note !== null && <p className="whitespace-pre-wrap break-words text-muted-foreground">{entry.note}</p>}
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                            </div>
                             <div className="flex items-center justify-between">
                                 <span className="text-muted-foreground">Order #</span>
                                 <span className="font-mono text-xs">{order.orderNumber || order.id?.slice(0, 8)}</span>

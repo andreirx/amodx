@@ -30,7 +30,7 @@ src/
 ├── glam-import-profile.ts # FacetModesSchema, SpecKeyRuleSchema, GlamImportProfileSchema, ImportLabelsSchema, IMPORT_LABELS_WITHOUT_MARKER
 ├── categories.ts       # CategorySchema
 ├── delivery.ts         # DeliveryConfigSchema
-├── orders-and-customers.ts # Address, billing, order item, status history, PaymentStatusSchema, OrderSchema, CustomerSchema, the customer self-service read DTOs (CustomerSelfRequestSchema, StoredValue, OrderHistoryEntry, CustomerProfileView; CMRC-1B), the order-lookup DTOs (OrderLookupRequestSchema, ORDER_VIEW_FIELDS, OrderViewField, OrderView; CMRC-1L), OrderInputSchema, PriceChangedAnswer
+├── orders-and-customers.ts # Address, billing, order item, status history, PaymentStatusSchema, PaymentHistoryEntrySchema (PAYMENT-NOTE-1: admin-only status/timestamp/nullable note, backend writer + admin reader), OrderSchema, CustomerSchema, the customer self-service read DTOs (CustomerSelfRequestSchema, StoredValue, OrderHistoryEntry, CustomerProfileView; CMRC-1B), the order-lookup DTOs (OrderLookupRequestSchema, ORDER_VIEW_FIELDS, OrderViewField, OrderView; CMRC-1L), OrderInputSchema, PriceChangedAnswer
 ├── order-price.ts      # linePrice, parseMoney, localeUsesDecimalComma, roundToCents, sameAmountInCents, toMachineFormPriceInputs
 ├── coupon-schema.ts    # CouponSchema (the stored record; the coupon RULE is coupon.ts)
 ├── reviews.ts          # MAX_REVIEW_IMAGES, ReviewImageSchema, ReviewSchema, ImportBatchSchema, the review-import report DTOs
@@ -297,6 +297,14 @@ en, ro, de, fr; Labels page). Pattern F for every text: a blank override gives t
 accessible name (the dialog, the three buttons, a tile without a description) or the position the viewer announces.
 `counter` is a template with `{n}` and `{total}`, `photo` one with `{n}` (every pack keeps them, `test/lang-1d.test.ts`).
 User: renderer `prepareBlocks` (`_gallery`, the page's language). Not block keys. Test: `test/gallery-1.test.ts`.
+
+## Private payment history (PAYMENT-NOTE-1; PROTOTYPE)
+
+`orders-and-customers.ts` adds `PaymentHistoryEntrySchema` / inferred `PaymentHistoryEntry`, and
+`OrderSchema.paymentHistory` (default empty for legacy records). The backend appends one entry per applied
+transition; the admin reads its status, timestamp and nullable note. No customer DTO includes it.
+Shared DTO: current users backend writer and admin reader; fixed boundary shape; rejected duplicated local types.
+Input validation stays local to the payment handler; legacy `note` and `internalNotes` are distinct contracts.
 
 ## Key Patterns
 
