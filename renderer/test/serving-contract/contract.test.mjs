@@ -2933,8 +2933,18 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             const { html, flight } = splitFlight(res.body);
             return { raw: html, html: asPlain(html), flight: asPlain(flight), navOpen: /<nav[^>]*>/.exec(html)?.[0] };
         };
-        /** The payload as a sorted list of rows (the encoder emits rows in async order; ids are assigned in that order). */
-        const rowsOf = (flight) => flight.split("\n").sort();
+        /** The payload as a resolved tree (row labels and row cuts ignored, every value compared; locale-1/proof.mjs `resolveFlight`). */
+        const resolvedTree = (flight, options) => { const t = resolveFlight(flight.split("\n"), options); return { root: canon(t.root), others: t.others, hints: t.hints }; };
+        /**
+         * SERVING-ROW-ORDER-1 (docs/slices/serving-row-order-1.md): a decoded payload text (`hc1Page` `flight`) as its
+         * resolved tree. React gives each row its label in the order in which the async work reaches it, so two requests
+         * of the same build can label the same rows differently (EXECUTED on CI, commit 2615b6f: four import rows 20–23 in
+         * another order). The comparison removes the row labels and NOTHING else: no CM1-A1 mask (both twins are renders of
+         * this one build at one time, so asset paths, build id, footer year and the root-segment list are compared as
+         * bytes), and each client-reference row is compared by its full content — module id, chunk list, export name —
+         * (`resolveFlight` option `importRows`). Control row: `hc1-payload-controls`.
+         */
+        const hc1Resolved = (flight) => resolvedTree(flight, { importRows: true });
         /** Where two texts first differ, with 120 characters of context on each side (for a failure message). */
         const firstDiff = (a, b) => {
             let i = 0;
@@ -2943,7 +2953,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
         };
         const HC1_PATHS = ["/", URL_PREFIX_DEFAULTS.shop];
 
-        test("(hc1-header-colours) both header colours set: the <nav> re-declares --color-background and the two text variables; the compiled background and text utilities read them; every other byte of the page (Top Bar, Commerce Bar, search bar, page, footer) equals the twin without colours", async () => {
+        test("(hc1-header-colours) both header colours set: the <nav> re-declares --color-background and the two text variables; the compiled background and text utilities read them; every other byte of the HTML (Top Bar, Commerce Bar, search bar, page, footer) equals the twin without colours, and the payload but for colorStyle equals the twin's resolved", async () => {
             const { backgroundColor: bg, textColor: fg } = HC1_HEADER;
             const style = `--color-background:${bg};--color-foreground:${fg};--color-muted-foreground:${fg}`;
             const prop = `,"colorStyle":{"--color-background":"${bg}","--color-foreground":"${fg}","--color-muted-foreground":"${fg}"}`;
@@ -2956,10 +2966,11 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
                 if (reqPath !== "/") assert.ok(page.html.includes('<div class="bg-primary w-full">'), `${reqPath}: the search bar is in the compared HTML`);
                 // HTML: the <nav> opening tag is the ONLY difference.
                 assert.equal(page.html.split(page.navOpen).join(HC1_NAV_OPEN), plain.html, `${reqPath}: HTML equal to the twin but for the <nav> tag; ${firstDiff(page.html.split(page.navOpen).join(HC1_NAV_OPEN), plain.html)}`);
-                // Payload: the Navbar's props carry the one extra prop; nothing else differs.
+                // Payload: the Navbar's props carry the one extra prop; nothing else differs (resolved: row labels ignored).
                 assert.equal(page.flight.split(prop).length - 1, 1, `${reqPath}: the payload carries colorStyle once`);
                 assert.ok(!plain.flight.includes("colorStyle"), `${reqPath}: the twin's payload has no colorStyle`);
-                assert.deepEqual(rowsOf(page.flight.split(prop).join("")), rowsOf(plain.flight), `${reqPath}: payload equal to the twin but for colorStyle; ${firstDiff(rowsOf(page.flight.split(prop).join("")).join("\n"), rowsOf(plain.flight).join("\n"))}`);
+                const [a, b] = [hc1Resolved(page.flight.split(prop).join("")), hc1Resolved(plain.flight)];
+                assert.deepEqual(a, b, `${reqPath}: payload equal to the twin but for colorStyle (resolved); ${firstDiff(JSON.stringify(a), JSON.stringify(b))}`);
             }
             // The compiled CSS: the three background utilities of the navbar read --color-background (translucent bar and
             // both panels), the text utilities read the two re-declared variables; hover and the contact button read Primary.
@@ -2987,9 +2998,76 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
                 assert.ok(!page.html.includes("--color-") && !page.flight.includes("colorStyle"), `${reqPath}: no variable, no prop`);
                 for (const v of Object.values(HC1_INVALID)) assert.ok(!page.raw.includes(v) && !page.flight.includes(v), `${reqPath}: ${v} is not rendered`);
                 assert.equal(page.html, plain.html, `${reqPath}: HTML equal to the twin; ${firstDiff(page.html, plain.html)}`);
-                assert.deepEqual(rowsOf(page.flight), rowsOf(plain.flight), `${reqPath}: payload equal to the twin; ${firstDiff(rowsOf(page.flight).join("\n"), rowsOf(plain.flight).join("\n"))}`);
+                const [a, b] = [hc1Resolved(page.flight), hc1Resolved(plain.flight)];
+                assert.deepEqual(a, b, `${reqPath}: payload equal to the twin (resolved); ${firstDiff(JSON.stringify(a), JSON.stringify(b))}`);
             }
-            console.log(`  (hc1-header-invalid) ${JSON.stringify(HC1_INVALID)} ignored on ${HC1_PATHS.join(", ")}: byte-equal to the twin`);
+            console.log(`  (hc1-header-invalid) ${JSON.stringify(HC1_INVALID)} ignored on ${HC1_PATHS.join(", ")}: HTML byte-equal to the twin, payload equal resolved`);
+        });
+
+        test("(hc1-payload-controls) the payload comparison of the hc1 rows ignores row labels and nothing else: on the twin's real payload, two import rows with their labels exchanged compare equal (and unequal under the former sorted-row form); a changed text, a removed referenced row, a colorStyle prop left in, and each value a CM1-A1 mask would hide (an asset path, the build id, the footer year, the root-segment list, an import row's module id, chunk list and export name) compare unequal", async () => {
+            const plain = await hc1Page("plain", "/");
+            const flight = plain.flight;
+            const base = hc1Resolved(flight);
+            /** The comparison the hc1 rows used before SERVING-ROW-ORDER-1: the rows sorted, their labels kept. */
+            const sortedRows = (t) => t.split("\n").sort();
+            // Positive: two import rows of the real payload, labels exchanged consistently — the row label and every
+            // reference to it (`"$<id>"`, `"$L<id>"`, any typed form, with or without a path). The recorded CI failure shape.
+            const imports = [...flight.matchAll(/^([0-9a-f]+):I\[/gm)].map((m) => m[1]);
+            assert.ok(imports.length >= 2, `precondition: the twin's payload has two import rows to exchange (${imports.length})`);
+            const [x, y] = imports;
+            const other = (id) => (id === x ? y : id === y ? x : id);
+            const exchange = (t) => t
+                .replace(/^([0-9a-f]+):/gm, (m, id) => `${other(id)}:`)
+                .replace(/"\$([@LFQWBKi]?)([0-9a-f]+)((?::[^":]*)*)"/g, (m, form, id, rest) => `"$${form}${other(id)}${rest}"`);
+            const swapped = exchange(flight);
+            assert.notEqual(swapped, flight, "precondition: the exchange changed the payload text");
+            assert.equal(exchange(swapped), flight, "precondition: the exchange is consistent (applied twice it gives the payload back)");
+            assert.ok(flight.includes(`"$L${x}"`) && flight.includes(`"$L${y}"`), `precondition: both import rows ${x} and ${y} are used`);
+            assert.deepEqual(hc1Resolved(swapped), base, `labels ${x} ⇄ ${y} exchanged: equal under the resolved comparison`);
+            assert.notDeepEqual(sortedRows(swapped), sortedRows(flight), `labels ${x} ⇄ ${y} exchanged: unequal under the former sorted-row form (the recorded failure)`);
+            // Negative 1: a changed text value in the page (the navigation label of the fixture, a prop of the Navbar).
+            const label = '"label":"Rooms"';
+            assert.ok(flight.includes(label), `precondition: the payload holds ${label}`);
+            assert.notDeepEqual(hc1Resolved(flight.replace(label, '"label":"Roomz"')), base, "a changed text value compares unequal");
+            // Negative 2: a removed model row that another row references.
+            const lines = flight.split("\n");
+            const referenced = lines.findIndex((row) => {
+                const id = /^([0-9a-f]+):[[{"]/.exec(row)?.[1];
+                return id !== undefined && id !== "0" && lines.some((r) => r !== row && (r.includes(`"$${id}"`) || r.includes(`"$L${id}"`)));
+            });
+            assert.ok(referenced > -1, "precondition: the payload has a referenced model row");
+            const removedId = /^([0-9a-f]+):/.exec(lines[referenced])[1];
+            assert.notDeepEqual(hc1Resolved(lines.filter((_, i) => i !== referenced).join("\n")), base, `row ${removedId} removed compares unequal`);
+            // Negative 3: the colorStyle prop of the colours twin left in the payload.
+            const colours = await hc1Page("colours", "/");
+            assert.ok(colours.flight.includes('"colorStyle":'), "precondition: the colours twin's payload holds colorStyle");
+            assert.notDeepEqual(hc1Resolved(colours.flight), base, "a colorStyle prop left in the payload compares unequal");
+            // Negative 4 (review-1 R1): no CM1-A1 mask applies — every value that a mask or allowance of `maskBody` would
+            // hide compares unequal. Each mutation changes the FIRST occurrence of a text that its precondition finds.
+            const changed = (from, to, what) => {
+                const i = from === undefined ? -1 : flight.indexOf(from);
+                assert.ok(i > -1, `precondition: the payload holds ${what}`);
+                return flight.slice(0, i) + to + flight.slice(i + from.length);
+            };
+            const buildId = (await readFile(path.join(RENDERER_DIR, ".next", "BUILD_ID"), "utf8")).trim();
+            const importRow = lines.find((row) => row.startsWith(`${x}:I[`));
+            const [moduleId, chunks, exportName] = JSON.parse(importRow.slice(x.length + 2));
+            const withImport = (value) => changed(importRow, `${x}:I${JSON.stringify(value)}`, `import row ${x}`);
+            const MISSING_CHUNK = "/_next/static/chunks/serving-row-order-1-missing.js";
+            const refusals = {
+                "an asset path (CM1-A1 asset mask)": changed(/\/_next\/static\/chunks\/[^"\\]+\.js/.exec(flight)?.[0], MISSING_CHUNK, "a /_next/static/chunks/ path"),
+                "the build id (CM1-A1 build-id mask)": changed(buildId, "serving-row-order-1-build", `the build id ${buildId}`),
+                "the footer year (CM1-A1 footer-year mask)": changed(/"© ",\d{4},/.exec(flight)?.[0], '"© ",1999,', "the footer year"),
+                "the root-segment list (SCHED-1G2-ROOT-SIBLING allowance)": changed('["%5Fbook","api"]', '["api"]', "the root-segment list"),
+                [`import row ${x}: its module id (CM1-A1 client identity)`]: withImport([moduleId + 1, chunks, exportName]),
+                [`import row ${x}: its chunk list`]: withImport([moduleId, [MISSING_CHUNK], exportName]),
+                [`import row ${x}: its export name`]: withImport([moduleId, chunks, "ServingRowOrderMissing"]),
+            };
+            for (const [what, text] of Object.entries(refusals)) {
+                assert.notEqual(text, flight, `${what}: the mutation changed the payload text`);
+                assert.notDeepEqual(hc1Resolved(text), base, `${what}: compares unequal`);
+            }
+            console.log(`  (hc1-payload-controls) twin /: ${imports.length} import rows; ${x} ⇄ ${y} exchanged → equal resolved, unequal as sorted rows; changed label, removed row ${removedId}, colorStyle left → unequal; former-mask values changed → unequal: ${Object.keys(refusals).join("; ")}`);
         });
 
         // ── ROWS (cc1-*) — CATEGORY-CONTENT-1 (docs/slices/category-content-1.md). Server HTML and payload of the running
@@ -3124,8 +3202,6 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             return { raw: html, html: asPlain(html), flight: asPlain(flight) };
         };
         let sl1aSide;
-        /** The payload as a resolved tree (row ids and row cuts ignored; locale-1/proof.mjs resolveFlight). */
-        const sl1aResolved = (flight) => { const t = resolveFlight(flight.split("\n")); return { root: canon(t.root), others: t.others, hints: t.hints }; };
         const sl1aDiff = (a, b) => {
             let i = 0;
             while (i < a.length && a[i] === b[i]) i++;
@@ -3189,9 +3265,9 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
                 assert.ok(setGrid.endsWith(`,${twinChildren}]}]`), `${reqPath}: the payload grid ends with today's columns`);
                 for (const t of [JSON.stringify(SL1A_FOOTER.brandText), ...SL1A_FOOTER.columns.map((c) => JSON.stringify(c.heading))]) assert.ok(setGrid.includes(t), `${reqPath}: payload grid holds ${t}`);
                 const flightBack = page.flight.split(taglineProp).join("").split(barProp).join("").split(setGrid).join(twinGrid);
-                const [a, b] = [sl1aResolved(flightBack), sl1aResolved(plain.flight)];
+                const [a, b] = [resolvedTree(flightBack), resolvedTree(plain.flight)];
                 assert.deepEqual(a, b, `${reqPath}: payload equal to the twin but for the two props and the grid (resolved); ${sl1aDiff(JSON.stringify(a), JSON.stringify(b))}`);
-                assert.notDeepEqual(sl1aResolved(page.flight), b, `${reqPath}: control — without the three substitutions the resolved payloads differ`);
+                assert.notDeepEqual(resolvedTree(page.flight), b, `${reqPath}: control — without the three substitutions the resolved payloads differ`);
             }
             // The compiled CSS has the new classes (literal in the sources, so Tailwind compiled them).
             const page = await sl1aPage("set", "/");
@@ -3210,7 +3286,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
                 assert.ok(!page.html.includes('aria-label="Categories"') && !page.flight.includes('"categoryBar"') && !page.flight.includes('"tagline"'), `${reqPath}: no bar, no prop`);
                 assert.ok(page.html.includes(SL1A_TODAY_GRID), `${reqPath}: today's footer grid`);
                 assert.equal(page.html, plain.html, `${reqPath}: HTML equal to the twin; ${sl1aDiff(page.html, plain.html)}`);
-                const [a, b] = [sl1aResolved(page.flight), sl1aResolved(plain.flight)];
+                const [a, b] = [resolvedTree(page.flight), resolvedTree(plain.flight)];
                 assert.deepEqual(a, b, `${reqPath}: payload equal to the twin (resolved); ${sl1aDiff(JSON.stringify(a), JSON.stringify(b))}`);
             }
             console.log(`  (sl1a-blank-as-absent) ${SL1A_PATHS.join(", ")}: HTML byte-equal to the twin; payload equal resolved`);
@@ -3288,7 +3364,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             assert.ok(!plain.flight.includes('"eyebrow"') && !plain.flight.includes('"splitPanel"'), "the twin's payload carries no new attribute");
             let flightBack = page.flight;
             for (const o of [C, S]) flightBack = swapOnce(flightBack, `,${JSON.stringify(o).slice(1, -1)}}`, "}", `payload attrs ${o.eyebrow}`);
-            assert.deepEqual(sl1aResolved(flightBack), sl1aResolved(plain.flight), `payload equal to the twin but for the attributes (resolved); ${sl1aDiff(flightBack, plain.flight)}`);
+            assert.deepEqual(resolvedTree(flightBack), resolvedTree(plain.flight), `payload equal to the twin but for the attributes (resolved); ${sl1aDiff(flightBack, plain.flight)}`);
             // The compiled CSS has every class the new elements and the swaps can emit (literal in HeroRender.tsx, which
             // Tailwind scans through globals.css `@source`).
             const sheets = [...page.raw.matchAll(/<link rel="stylesheet" href="(\/_next\/static\/[^"]+\.css)"/g)].map((m) => m[1]);
@@ -3374,7 +3450,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             const blankAttrs = `${JSON.stringify(SL1C_BLANK_GRID).slice(0, -1)},"_categories":[]}`;
             const flightBack = swapOnce(page.flight, setAttrs, blankAttrs, "payload attrs");
             assert.ok(blank.flight.includes(blankAttrs), "the twin's payload carries its attributes");
-            assert.deepEqual(sl1aResolved(flightBack), sl1aResolved(blank.flight), `payload equal to the twin but for the block's attributes (resolved); ${sl1aDiff(flightBack, blank.flight)}`);
+            assert.deepEqual(resolvedTree(flightBack), resolvedTree(blank.flight), `payload equal to the twin but for the block's attributes (resolved); ${sl1aDiff(flightBack, blank.flight)}`);
             // The compiled CSS has every class the block can emit (literal in CategoryGridRender.tsx, which Tailwind scans
             // through globals.css `@source`).
             const sheets = [...page.raw.matchAll(/<link rel="stylesheet" href="(\/_next\/static\/[^"]+\.css)"/g)].map((m) => m[1]);
@@ -3480,7 +3556,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             let flight = page.flight;
             for (const [part, n] of ADDED) flight = sl1dRemove(flight, part, n, "payload");
             for (const k of ["_categoryName", "_descriptionText", "_rating", "SL1D Hidden"]) assert.ok(!flight.includes(k), `payload: no other ${k}`);
-            assert.deepEqual(sl1aResolved(flight), sl1aResolved(plain.flight), `payload equal to the twin but for the new keys (resolved); ${sl1aDiff(flight, plain.flight)}`);
+            assert.deepEqual(resolvedTree(flight), resolvedTree(plain.flight), `payload equal to the twin but for the new keys (resolved); ${sl1aDiff(flight, plain.flight)}`);
             // The compiled CSS has every class the new elements emit (literal in the two renders, which Tailwind scans
             // through globals.css `@source`).
             const sheets = [...page.raw.matchAll(/<link rel="stylesheet" href="(\/_next\/static\/[^"]+\.css)"/g)].map((m) => m[1]);
@@ -3505,7 +3581,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             assert.equal(page.html, plain.html, `HTML equal to the twin; ${sl1aDiff(page.html, plain.html)}`);
             let flight = page.flight;
             for (const options of [SL1D_SHOWCASE_BLANK, SL1D_POST_GRID_BLANK]) flight = sl1dRemove(flight, sl1dStoredKeys(options), 1, "stored blank options");
-            assert.deepEqual(sl1aResolved(flight), sl1aResolved(plain.flight), `payload equal to the twin but for the stored attributes (resolved); ${sl1aDiff(flight, plain.flight)}`);
+            assert.deepEqual(resolvedTree(flight), resolvedTree(plain.flight), `payload equal to the twin but for the stored attributes (resolved); ${sl1aDiff(flight, plain.flight)}`);
             console.log("  (sl1d-blank-as-absent) null and blank options: HTML byte-equal to the twin; no server key in the payload");
         });
 
@@ -3514,7 +3590,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             assert.ok(page.flight.includes('"showRating":true'), "precondition: the set copy stores the options");
             assert.equal(page.html, plain.html, `HTML equal to the twin; ${sl1aDiff(page.html, plain.html)}`);
             const flight = sl1dRemove(page.flight, ',"badgeTags":["wool"],"showCategoryLabel":true,"showDescription":true,"showRating":true', 1, "stored options");
-            assert.deepEqual(sl1aResolved(flight), sl1aResolved(plain.flight), `payload equal to the twin but for the stored attributes (resolved); ${sl1aDiff(flight, plain.flight)}`);
+            assert.deepEqual(resolvedTree(flight), resolvedTree(plain.flight), `payload equal to the twin but for the stored attributes (resolved); ${sl1aDiff(flight, plain.flight)}`);
             for (const k of ["_categoryName", "_descriptionText", "_rating", '"tags"']) assert.ok(!page.flight.includes(k), `payload: no ${k}`);
             console.log("  (sl1d-catalog-no-effect) catalog: HTML byte-equal to the twin; no server key");
         });
@@ -3571,7 +3647,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             // for the twin's gives the twin's payload (resolved).
             const setAttrs = JSON.stringify({ ...SL1E_BLOCK, _form: SL1E_PREPARED });
             const flightBack = swapOnce(page.flight, setAttrs, JSON.stringify(SL1E_BLANK_BLOCK), "payload attrs");
-            assert.deepEqual(sl1aResolved(flightBack), sl1aResolved(blank.flight), `payload equal to the twin but for the block's attributes (resolved); ${sl1aDiff(flightBack, blank.flight)}`);
+            assert.deepEqual(resolvedTree(flightBack), resolvedTree(blank.flight), `payload equal to the twin but for the block's attributes (resolved); ${sl1aDiff(flightBack, blank.flight)}`);
             const sheets = [...page.raw.matchAll(/<link rel="stylesheet" href="(\/_next\/static\/[^"]+\.css)"/g)].map((m) => m[1]);
             assert.ok(sheets.length > 0, "precondition: the page's stylesheets");
             const css = (await Promise.all(sheets.map((href) => request({ port: server.port, path: href, host: SL1E.set.host })))).map((r) => r.body).join("\n");
@@ -3602,7 +3678,7 @@ describe("renderer serving contract (docs/caching-architecture.md)", { concurren
             }
             const noneBlocks = SL1E_NONE_BLOCKS.map((attrs) => JSON.stringify({ type: "form", attrs })).join(",");
             const flightBack = swapOnce(none.flight, noneBlocks, JSON.stringify({ type: "form", attrs: SL1E_BLANK_BLOCK }), "payload blocks");
-            assert.deepEqual(sl1aResolved(flightBack), sl1aResolved(blank.flight), `payload equal to the twin but for the stored blocks (resolved); ${sl1aDiff(flightBack, blank.flight)}`);
+            assert.deepEqual(resolvedTree(flightBack), resolvedTree(blank.flight), `payload equal to the twin but for the stored blocks (resolved); ${sl1aDiff(flightBack, blank.flight)}`);
             console.log("  (sl1e-draws-nothing) blank slug, disabled form, slug of no form: nothing drawn, no _form");
         });
 

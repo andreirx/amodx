@@ -300,6 +300,13 @@ const FLIGHT_MARK = "\n--- flight payload rows, sorted ---\n";
 //    `#missing:…` node, which no real content equals.
 //  - Not visible after resolution (stated limit): whether a row was SHARED (one row referenced twice) or duplicated —
 //    both resolve to the same tree.
+//  - Client-reference rows `<id>:I[<module id>,[<chunks>],<export>]`: by default an `I[` row is an unsupported kind
+//    (THROWS), because the callers above compare CM1-A1 bodies, in which `maskBody` has removed every such row. With
+//    the option `{ importRows: true }` (SERVING-ROW-ORDER-1, rows `hc1-*`: two renders of ONE build, compared without
+//    any CM1-A1 mask) an `I[` row is parsed as a JSON array, its values are resolved like a model row's (the chunk list
+//    and an outlined export name are references to string rows), and the result is a generated `#import(…)` node: the
+//    module id, every chunk and the export name are compared, only the labels are dropped. A reference to it stays
+//    typed (`$L<id>` → `#ref:L(#import(…))`). The default is unchanged for every other caller.
 const ROW_REFERENCE = /^\$([@LFQWBKi]?)([0-9a-f]+)((?::[^:]*)*)$/;
 const NOT_A_REFERENCE = /^\$(?:$|\$|S|Infinity$|NaN$|-0$|-Infinity$|undefined$|D|n[0-9]|L\[project\])/;
 const ROW_LABEL = /^([0-9a-f]+):/;
@@ -378,7 +385,7 @@ export function canon(node) {
     return JSON.stringify(node) ?? "undefined";
 }
 
-export function resolveFlight(lines) {
+export function resolveFlight(lines, { importRows = false } = {}) {
     const rows = splitTextRows(lines);
     const byLabel = new Map();
     const hints = [];
@@ -390,8 +397,13 @@ export function resolveFlight(lines) {
     }
     const parsed = new Map();
     for (const [id, bodies] of byLabel) {
-        const kinds = bodies.map(rowKind);
-        if (kinds.includes("model")) {
+        const kinds = bodies.map((body) => (importRows && body.startsWith("I[") ? "import" : rowKind(body)));
+        if (kinds.includes("import")) {
+            if (bodies.length !== 1) throw new Error(`resolveFlight: import row ${id} has ${bodies.length} lines — refusing to compare`);
+            const value = JSON.parse(bodies[0].slice(1));
+            if (!Array.isArray(value)) throw new Error(`resolveFlight: import row ${id} is not an array — refusing to compare`);
+            parsed.set(id, { kind: "import", value });
+        } else if (kinds.includes("model")) {
             if (bodies.length !== 1) throw new Error(`resolveFlight: model row ${id} has ${bodies.length} lines — refusing to compare`);
             parsed.set(id, { kind: "model", value: JSON.parse(bodies[0]) });
         } else if (kinds.length === 1 && kinds[0] === "text") {
@@ -413,12 +425,13 @@ export function resolveFlight(lines) {
         if (Array.isArray(node)) { node.forEach(collect); return; }
         if (node !== null && typeof node === "object") Object.keys(node).forEach((k) => collect(node[k]));
     };
-    for (const row of parsed.values()) if (row.kind === "model") collect(row.value);
+    for (const row of parsed.values()) if (row.kind === "model" || row.kind === "import") collect(row.value);
     const resolveRow = (id, stack) => {
         const row = parsed.get(id);
-        if (row.kind !== "model") return row.value;
+        if (row.kind !== "model" && row.kind !== "import") return row.value;
         if (stack.includes(id)) throw new Error(`resolveFlight: reference cycle through row ${id} — refusing to compare`);
-        return resolveValue(row.value, [...stack, id]);
+        const value = resolveValue(row.value, [...stack, id]);
+        return row.kind === "import" ? new Generated("import", value) : value;
     };
     const resolveValue = (node, stack) => {
         if (typeof node === "string") {
