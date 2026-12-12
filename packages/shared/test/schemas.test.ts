@@ -2,8 +2,11 @@ import { describe, it, expect } from "vitest";
 import {
     ContentItemSchema,
     ContentStatus,
+    DeliveryConfigSchema,
     IntegrationsSchema,
+    OrderInputSchema,
     OrderSchema,
+    ShippingAddressSchema,
     TenantConfigSchema,
     URL_PREFIX_DEFAULTS,
     UrlPrefixesSchema,
@@ -338,21 +341,48 @@ describe("OrderSchema — the Phase-5 status machine", () => {
         ).toBe(false);
     });
 
-    /**
-     * CHARACTERIZATION, NOT ENDORSEMENT — this pins a defect so it cannot drift unnoticed.
-     *
-     * `ShippingAddressSchema.country` defaults to the literal "Romania". That contradicts
-     * the CLAUDE.md/MEMORY rule "NEVER hardcode a country-specific value as a universal
-     * default", which every other field in this package now obeys (USD / EN / en-US).
-     * A US tenant's order therefore persists `country: "Romania"` whenever the checkout
-     * form omits the field.
-     *
-     * Changing it is a src change and is out of this slice's scope (test-3 is
-     * ZERO src changes), and it is not a free edit: orders already persisted carry the
-     * value. Reported to the reviewer as finding F-SHARED-1.
-     */
-    it("MEASURED: shipping country defaults to Romania (see F-SHARED-1 — rule violation)", () => {
-        expect(OrderSchema.parse(MINIMAL_ORDER).shippingAddress.country).toBe("Romania");
+    // COUNTRY-DEFAULT-1: an omitted country must not assign an order to a country.
+    it("defaults an omitted shipping country to an empty string", () => {
+        expect(OrderSchema.parse(MINIMAL_ORDER).shippingAddress.country).toBe("");
+    });
+});
+
+// ---------------------------------------------------------------------------------------
+
+describe("Country defaults — COUNTRY-DEFAULT-1", () => {
+    const address = { street: "1 Main Street", city: "Example City", county: "Example Region" };
+    const delivery = { tenantId: "example-tenant", updatedAt: "2026-12-12T00:00:00.000Z" };
+
+    it("parses an address without a country as an empty country string", () => {
+        expect(ShippingAddressSchema.parse(address).country).toBe("");
+    });
+
+    it.each(["Romania", "Germany", "United States", ""])("keeps the supplied shipping country %j", (country) => {
+        expect(ShippingAddressSchema.parse({ ...address, country }).country).toBe(country);
+    });
+
+    it("applies the neutral address default through the public order input schema", () => {
+        const order = OrderInputSchema.parse({
+            items: [{ productId: "00000000-0000-4000-8000-000000000001", quantity: 1 }],
+            customerEmail: "buyer@example.com",
+            customerName: "Buyer",
+            shippingAddress: address,
+            paymentMethod: "cash_on_delivery",
+        });
+        expect(order.shippingAddress?.country).toBe("");
+    });
+
+    it("parses delivery config without a defaultCountry as an empty string", () => {
+        expect(DeliveryConfigSchema.parse(delivery).defaultCountry).toBe("");
+    });
+
+    it.each(["Romania", "Germany", ""])("keeps the configured checkout country %j", (defaultCountry) => {
+        expect(DeliveryConfigSchema.parse({ ...delivery, defaultCountry }).defaultCountry).toBe(defaultCountry);
+    });
+
+    it.each([null, 42])("rejects a non-string country %j in both schemas", (country) => {
+        expect(ShippingAddressSchema.safeParse({ ...address, country }).success).toBe(false);
+        expect(DeliveryConfigSchema.safeParse({ ...delivery, defaultCountry: country }).success).toBe(false);
     });
 });
 

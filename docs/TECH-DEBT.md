@@ -1030,6 +1030,16 @@ positions rather than assumed coverage:
   defaults to literal `"Romania"`, violating the universal-default rule; persisted
   orders carry the value. Fix needs a schema default change + decision on existing
   rows. Address: before Track B storage cutover (cmrc-4) at the latest.
+  Closing note, 2026-12-12: closed in code by [COUNTRY-DEFAULT-1](slices/country-default-1.md).
+  Both shipping-country and delivery-country schema defaults are now `""`; supplied countries stay unchanged.
+  The order handler DOES parse the address through `OrderInputSchema`; an omitted country can change a zone
+  refusal or a newly stored address. The human confirms no real production orders and no row rewrite is needed.
+  Builder verification is recorded in the slice; the backend unit gate failed. Full build, serving checks and
+  deployment remain with the operator. This note does not claim production closure.
+  Review follow-up, 2026-12-12: four headless handler cases now cover zone refusal and order/customer address
+  payloads. The backend rerun had no assertion failure; the full gate remains blocked by local-fixture permission.
+  Operator closeout, 2026-12-12: the full gates (build, typecheck, all unit suites, serving, infra, MCP) passed
+  outside the builder's sandbox; see the slice record. F-SHARED-1 is closed.
 - **F-BACKEND-2 (PRODUCT BUG):** `isProductAvailable` compares availableFrom/Until
   against the UTC day, not tenant-local time — products flip availability at the
   wrong hour for non-UTC tenants. Address: with commerce work or sooner.

@@ -20,6 +20,9 @@ the ratified plans runs first: fnd-2 → cache-4 → REV (rev-1..4) → STATIC (
 → EMAIL (email-2, email-2a, email-3). Track B resumes after, on the human's word; its
 pre-condition (F-SHARED-1 Romania default) rides in this wave (see rev/cmrc notes).**
 
+2026-12-12: F-SHARED-1 is closed in code by [COUNTRY-DEFAULT-1](slices/country-default-1.md).
+Builder check results and limits are in that slice; deployment is not claimed.
+
 ## Current Priority
 
 **Track CACHE — serving-layer remediation** (`cache-1` → `cache-2` → `cache-3`, plus the
@@ -147,7 +150,7 @@ PD-001 (tenant-local identity). Security finding 7.6.
 | `cmrc-3` | No production copy (CMRC-TEST-ONLY B). Operator rehearses the five-kind copy on staging under freeze. [Runbook](slices/cmrc-4.md) | Staging only, authorized 2026-12-12; pending |
 | `cmrc-4` | Five private kinds, function grants, cross-table transaction, hashed mail key and minimized audit events. [Record](slices/cmrc-4.md) | IMPLEMENTED: on staging 2026-12-12 (rehearsal in the record), awaiting the production deploy |
 | `cmrc-5` | CI ownership and renderer variable guard merged into cmrc-4. Post-cutover validation and anonymous `GET /public/orders/{id}` decision remain. | PLANNED |
-| `cmrc-6` | Remove main-table items: `purge` of verified copies, or authorized `discard` (no copy; incl. plain-text `EMAILLIMIT#` per CMRC-MAIN-KEYS). `docs/slices/cmrc-1.md` § 6 | SPEC DRAFT 2026-11-22 |
+| `cmrc-6` | Remove main-table items: `purge` of verified copies, or authorized `discard` (no copy; incl. plain-text `EMAILLIMIT#` per CMRC-MAIN-KEYS). `docs/slices/cmrc-1.md` § 6 | NOT DONE, by the human's decision 2026-12-12: production never held a real order; the old main-table items are test data and stay. The tool's discard modes exist (`cmrc-2a`) and were rehearsed green on staging the same day; nothing reads the old items since `cmrc-4`. Track B storage is complete |
 
 **Commerce feature backlog (human, 2026-09-16 — "add these to the commerce track that will
 soon need to be done"):** two order-lifecycle features, to be spec'd/ratified when Track B

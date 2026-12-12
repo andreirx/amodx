@@ -11,7 +11,7 @@ export const ShippingAddressSchema = z.object({
     city: z.string().min(1),
     county: z.string().min(1),
     postalCode: z.string().default(""),
-    country: z.string().default("Romania"),
+    country: z.string().default(""), // No country assumed; supplied by tenant configuration or the customer.
     notes: z.string().default(""),
 });
 export type ShippingAddress = z.infer<typeof ShippingAddressSchema>;

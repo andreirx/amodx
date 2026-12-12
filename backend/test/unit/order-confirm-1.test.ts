@@ -72,6 +72,60 @@ beforeEach(() => {
     mockResolveRecaptcha.mockReset().mockReturnValue(null);
 });
 
+// COUNTRY-DEFAULT-1 review: exercise the real parser, zone decision and outgoing transaction, not schema parsing alone.
+describe("COUNTRY-DEFAULT-1 — shipping country at the public order handler boundary", () => {
+    const address = { street: "1 Main Street", city: "Example City", county: "Example Region" };
+
+    it("omitted country with a Romania-only restriction → 400 Delivery not available, no writes or mail", async () => {
+        mockDb({ products: { [P1]: product(P1) }, delivery: { restrictDeliveryZones: true, allowedCountries: ["Romania"] } });
+        const res = await call({ items: ONE, shippingAddress: address });
+
+        expect(res.statusCode).toBe(400);
+        expect(JSON.parse(res.body)).toEqual({
+            error: "Delivery not available",
+            message: "We don't deliver to this address. Please check our delivery information page.",
+        });
+        expect(onlyReads()).toBe(true);
+        expect(transaction()).toBeUndefined();
+        expect(sesSend).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        {
+            name: "omitted country with restrictions off",
+            delivery: { restrictDeliveryZones: false, allowedCountries: ["Romania"] },
+            shippingAddress: address,
+            expectedCountry: "",
+        },
+        {
+            name: "omitted country with no allowed-country restriction",
+            delivery: { restrictDeliveryZones: true, allowedCountries: [] },
+            shippingAddress: address,
+            expectedCountry: "",
+        },
+        {
+            name: "supplied country admitted by the case-insensitive, trimmed restriction",
+            delivery: { restrictDeliveryZones: true, allowedCountries: ["Romania"] },
+            shippingAddress: { ...address, country: " rOmAnIa " },
+            expectedCountry: " rOmAnIa ",
+        },
+    ])("$name → 201, country preserved in order and first-customer-address write payloads", async ({ delivery, shippingAddress, expectedCountry }) => {
+        mockDb({ products: { [P1]: product(P1) }, delivery });
+        const res = await call({ items: ONE, shippingAddress });
+
+        expect(res.statusCode).toBe(201);
+        expect(JSON.parse(res.body).orderId).toBe(storedOrder().id);
+        const expectedAddress = { ...address, postalCode: "", country: expectedCountry, notes: "" };
+        expect(storedOrder().shippingAddress).toEqual(expectedAddress);
+        const customer = transaction()!.input.TransactItems!.find(
+            (item) => item.Update?.Key?.SK === "CUSTOMER#buyer@example.com",
+        )?.Update;
+        expect(customer).toBeDefined();
+        expect(customer?.ExpressionAttributeValues?.[":address"]).toEqual(expectedAddress);
+        expect(customer?.UpdateExpression).toContain("defaultAddress = if_not_exists(defaultAddress, :address)");
+    });
+});
+
 describe("ORDER-CONFIRM-1 — the totals agree: the order is created as before", () => {
     it("expectedTotal equal to the server total → 201, order written as without the field (same order, same answer)", async () => {
         mockDb({ products: { [P1]: product(P1) } });

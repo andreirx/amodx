@@ -24,7 +24,7 @@ export const DeliveryConfigSchema = z.object({
     allowedCounties: z.array(z.string()).default([]),   // e.g. ["București", "Ilfov"] - empty = all counties in allowed countries
 
     // Checkout address configuration
-    defaultCountry: z.string().default("Romania"),      // Default country in checkout form
+    defaultCountry: z.string().default(""),           // Checkout country from tenant configuration; empty = no country set
     availableCountries: z.array(z.string()).default([]), // Countries shown in dropdown (empty = just default)
     availableCounties: z.array(z.string()).default([]),  // Counties shown in dropdown (empty = text input)
 
