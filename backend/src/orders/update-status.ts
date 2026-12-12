@@ -85,8 +85,8 @@ const _handler: Handler = async (event) => {
             tenantId,
             actor: { id: auth.sub, email: auth.email },
             action: "UPDATE_ORDER_STATUS",
-            target: { id, title: existing.Item.orderNumber },
-            details: { previousStatus, newStatus: status, note },
+            target: { title: existing.Item.orderNumber },
+            details: { previousStatus, newStatus: status },
             ip: event.requestContext.http.sourceIp
         });
 

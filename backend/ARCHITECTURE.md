@@ -13,21 +13,20 @@ The API layer. All Lambda functions behind API Gateway HTTP API. Handles CRUD fo
 src/
 ├── lib/                   # (selected modules; 27 files in total)
 │   ├── db.ts              # DynamoDB DocumentClient singleton + TABLE_NAME
-│   ├── commerce-db.ts     # CMRC-1A (docs/slices/cmrc-1a.md; docs/slices/cmrc-1.md § 5.5; PROTOTYPE): WITHIN
+│   ├── commerce-db.ts     # CMRC-4 (docs/slices/cmrc-4.md; docs/slices/cmrc-1.md § 5.5; PROTOTYPE): WITHIN
 │   │                      #   backend/src, the only code that writes the commerce-private key prefixes (ORDER#,
-│   │                      #   CUSTORDER#, CUSTOMER#, COUNTER#ORDER) and that chooses their table (handler sites
+│   │                      #   CUSTORDER#, CUSTOMER#, COUNTER#ORDER, COUPONUSE#) and that chooses their table (handler sites
 │   │                      #   S1-S15, and the three read handlers of customers/self-service.ts, CMRC-1B and
 │   │                      #   CMRC-1L). Since CMRC-1L the public renderer names none of these keys (CMRC-1B removed
 │   │                      #   its reads S17 and S18, CMRC-1L removed S16). The operational copy tool
 │   │                      #   scripts/migrate-commerce-private-table.ts (S19) imports COMMERCE_PRIVATE_PREFIXES from
-│   │                      #   here since CMRC-2A and has no list of its own. Pure, no I/O: seven functions return a
+│   │                      #   here since CMRC-2A and has no list of its own. Eight functions return a
 │   │                      #   LOCATED REFERENCE — { TableName, Key } (orderRef, customerRef, customerOrderRef,
-│   │                      #   orderCounterRef) or { TableName, KeyConditionExpression, ExpressionAttributeValues }
+│   │                      #   orderCounterRef, couponUseRef) or { TableName, KeyConditionExpression, ExpressionAttributeValues }
 │   │                      #   (ordersQuery, customersQuery, customerOrdersQuery) — which the handler spreads into its
 │   │                      #   own command. Commands, reads, writes and error handling stay in the handlers.
-│   │                      #   ONE binding, COMMERCE_TABLE = TABLE_NAME (the main table today); cmrc-4 changes that
-│   │                      #   binding to move the storage — only when no runtime reader or writer names the main
-│   │                      #   table for these items (cutover gate, cmrc-1.md § 6). COMMERCE_PRIVATE_PREFIXES is the list of prefixes.
+│   │                      #   Required COMMERCE_TABLE_NAME: commerceTableName() logs and throws on an absent or blank
+│   │                      #   binding at reference construction. Importing prefixes alone needs no table. No main fallback.
 │   │                      #   orderIdOfCustomerOrder(sk) (CMRC-1B): the order id of an index row, the text after the
 │   │                      #   last '#' of its sort key.
 │   │                      #   Emails are used as given: the caller passes normalizeEmail() output. Users: orders/*
@@ -42,7 +41,7 @@ src/
 │   │                      #   { code: "commerceFrozen", error } answer or undefined, logging the reason. Users: the five
 │   │                      #   writers W1-W5 only (orders/create, orders/update-status, orders/update, customers/update,
 │   │                      #   customers/public-update), each once, before its first I/O call. A sibling of
-│   │                      #   commerce-db.ts (which stays pure); neither imports the other
+│   │                      #   commerce-db.ts; neither imports the other
 │   ├── dynamo-reserved-words.ts # PROJECTION-RESERVED-1: DYNAMO_RESERVED_WORDS, the 573 official reserved words
 │   │                      #   (source URL + copy date in the header). Imported by the unit-test guard only — in no
 │   │                      #   Lambda bundle. Rule: a reserved word used as an attribute name in an expression needs an
@@ -871,14 +870,11 @@ All entities in one table. Partition key `PK`, sort key `SK`.
 | Customer profile (commerce-private) | `TENANT#<id>` | `CUSTOMER#<normalizeEmail(email)>` |
 | Email → order index (commerce-private) | `TENANT#<id>` | `CUSTORDER#<normalizeEmail(email)>#<orderId>` |
 | Order-number counter (commerce-private) | `TENANT#<id>` | `COUNTER#ORDER` |
+| Coupon use (commerce-private) | `TENANT#<id>` | `COUPONUSE#<couponId>#<emailHash>` |
+| Mail rate (main) | `SYSTEM` | `MAILRATE#<emailHash>` |
 
-The four commerce-private rows are in the main table today. Track B moves them to a table the public renderer cannot
-read (`docs/slices/cmrc-1.md`); that table, `AmodxCommerceTable<suffix>`, exists since CMRC-1B, empty and wired to
-nothing (`infra/ARCHITECTURE.md` § *Commerce-private table*). In the backend, their key text and their table are
-written in `lib/commerce-db.ts` only. The public renderer's CODE reads none of them from DynamoDB: since CMRC-1B it
-reads the order history and the profile through the backend, and since CMRC-1L also the order of the order
-confirmation and tracking pages (`customers/self-service.ts`); it never read the counter (§ Key Patterns). Its ROLE
-can still read all four: the main-table read grant is not changed.
+The five private kinds use `AmodxCommerceTable<suffix>` after CMRC-4. The renderer has no grant there.
+Legacy main copies remain readable until CMRC-6. Both hashes are SHA-256 hex of the normalized email.
 
 **GSIs:** GSI_Domain (lookup tenant by domain), GSI_Type (list by entity type), GSI_Status (workflow queries)
 
@@ -932,28 +928,12 @@ can still read all four: the main-table read grant is not changed.
   come from the page address, not from a session. That does not conform to PD-002's identity rule; it is recorded as
   an exception in `docs/platform-decisions.md` (amendment 2026-11-28), an operator ruling that the human has not yet
   confirmed. Who may call is the same as for the two account reads: the renderer key (and `GLOBAL_ADMIN`).
-- **Commerce-private keys (CMRC-1A, record `docs/slices/cmrc-1a.md`):** **in `backend/src`, a commerce-private key
-  or its table is written only in `lib/commerce-db.ts`.** The four families are `ORDER#`, `CUSTORDER#`, `CUSTOMER#`,
-  `COUNTER#ORDER`. Scope of this rule today: the 15 backend handler sites S1-S15 and the three read handlers of
-  `customers/self-service.ts` (CMRC-1B, CMRC-1L). The public renderer names none of these keys since CMRC-1L: its
-  three reads S16-S18 (`getOrderForCustomer`, `getCustomerOrders`, `getCustomerProfile`) call the backend, and
-  `renderer/src/lib/dynamo-customer-reads.ts` is deleted. Outside `backend/src`: the operational tool
-  `scripts/migrate-commerce-private-table.ts` (S19; CMRC-2A, record `docs/slices/cmrc-2a.md`) imports
-  `COMMERCE_PRIVATE_PREFIXES` from the module — it holds no prefix of its own — and takes both table names as
-  arguments (it copies between the main table and the commerce table, verifies, purges and discards; described in
-  `scripts/README.md`; its tests are `test/unit/cmrc-2a-*.test.ts`). The guarantee "customer-private data is out of the renderer's
-  reach" is still NOT true: the renderer's role can read the whole main table, where every order and customer
-  item still is. An empty table `AmodxCommerceTable<suffix>` exists since CMRC-1B; no function has its name or a grant.
-  A handler takes a located reference from the module and spreads it into the command it builds itself:
-  `new GetCommand(orderRef(tenantId, id))`, `new UpdateCommand({ ...customerRef(tenantId, email), UpdateExpression, … })`,
-  `new QueryCommand({ ...ordersQuery(tenantId), ProjectionExpression, … })`; a transaction Put uses
-  `{ TableName: ref.TableName, Item: { ...ref.Key, … } }`. A handler builds one reference per command (no reference
-  object is given to two commands). Do not write one of the four prefixes, or `TABLE_NAME` for one of these items, in
-  another file: `test/unit/cmrc-1-key-ownership.test.ts` fails on a prefix in a string of any other file under
-  `backend/src`, `renderer/src` or `packages/*/src`, with no exception since CMRC-1L (it does not read
-  `scripts/`, tests, `admin/`, `tools/`, `infra/`). Reason: `cmrc-4` moves the storage by changing the one binding
-  `COMMERCE_TABLE` in the module; a site that names the key or the table itself would keep reading the old copy —
-  which is why the cutover gate (`docs/slices/cmrc-1.md` § 6) asks for this test with no exception.
+- **Commerce-private keys (CMRC-4, [record](../docs/slices/cmrc-4.md)):** only `lib/commerce-db.ts` defines
+  these prefixes and chooses their table. Spread each reference into the command, e.g.
+  `new GetCommand(orderRef(tenantId, id))`; transaction Puts take `TableName: ref.TableName` and
+  `Item: { ...ref.Key, … }`. Checkout uses the same coupon-use reference for Get and conditional Update.
+  The tool imports `COMMERCE_PRIVATE_PREFIXES` and the two customer prefix constants (for parsing email),
+  not the environment binding. It takes both table names as arguments. See `scripts/README.md`.
   **The write freeze (CMRC-2B, record `docs/slices/cmrc-2b.md`):** the five runtime writers of these items — W1
   `orders/create.ts`, W2 `orders/update-status.ts`, W3 `orders/update.ts`, W4 `customers/update.ts`, W5
   `customers/public-update.ts` (re-derived from the importers of `lib/commerce-db.ts`) — call
@@ -962,10 +942,10 @@ can still read all four: the main-table read grant is not changed.
   every read and the order-counter UpdateItem). For a tenant in the deploy-time variable `COMMERCE_WRITE_FREEZE_TENANTS`
   (on those five functions only) they answer 503 `{ code: "commerceFrozen", error: "Orders are paused for a short
   maintenance. Try again in a few minutes." }` and cause no effect (no command, audit event, mail). Readers are not
-  frozen. Empty or absent list: no change for any tenant. A new writer of a commerce-private kind must call it too. In `orders/create.ts` the three commerce-private transaction items take their table from the
-  references and the two coupon items keep `TABLE_NAME`. `COUPONUSE#` is not in the module yet (the operator's ruling
-  CMRC-MAIN-KEYS = revised B moves it in `cmrc-4`); the order-mail counter `EMAILLIMIT#` stays a main-table key
-  written in `orders/create.ts`
+  frozen. Empty or absent list: no change for any tenant. A new writer of a commerce-private kind must call it too. In `orders/create.ts`
+  only the coupon definition Update in the transaction stays on main. The mail rate counter stays on
+  main outside the transaction. Neither order audit publishes the UUID or note. Status history keeps
+  its note; the payment note goes only to paid mail, never storage. Refund notes are unused.
 - **Pagination:** Manual loop with `LastEvaluatedKey`, safety cap at 20 iterations
 - **Tenant mode (CATALOG-MODE-1):** `catalogMode` is fixed at `POST /tenants` (CM-D11) and read through
   `isCatalogMode()` (`@amodx/shared`). A catalog tenant stores no monetary field on any product (refused, 400, at
@@ -1153,18 +1133,17 @@ files, all credential-free:
   with `db.js`, `publishAudit`, SES, the S3 presigner, the origin check and reCAPTCHA replaced, the clock and
   `crypto.randomUUID` fixed. Recorded per scenario, in order: every DynamoDB command (class name and full input, each
   `TransactItems` entry), every audit event, every mail, and the HTTP answer with its body as the exact string. The
-  result must equal `test/unit/fixtures/cmrc-1-command-trace.baseline.json`, the trace of the commit before the
+  result must equal the expectation derived from `test/unit/fixtures/cmrc-1-command-trace.baseline.json`, the trace of the commit before the
   re-pointing (`a78c006`), written by `cmrc-1-command-trace.capture.test.ts` (skipped unless `CAPTURE_GOLDEN_TO` is
   set; procedure in its header). **A failure means a command or an answer changed. Do not capture the golden again to
   make it pass:** a slice that changes one of these commands on purpose states the exact difference and captures a
-  new golden from a worktree of its own base commit. `cmrc-4` reuses this golden: its only permitted difference is
-  the `TableName` of the moved kinds.
+  new golden from a worktree of its own base commit. `cmrc-4` derives only five kinds’ table names, the mail key and two audit payloads on the expected side (`cutoverExpectation`).
 - `test/unit/cmrc-1-commerce-db.test.ts` — each reference of `lib/commerce-db.ts` yields the stored key format
-  (written in the test as literals) and the bound table; the prefix list.
+  (written in the test as literals) and the bound table; prefix list and missing binding.
 - `test/unit/cmrc-1-key-ownership.test.ts` — parses every source file under `backend/src`, `renderer/src` and
   `packages/*/src` (TypeScript compiler API; string literals and template text, not comments) and fails when a file
   other than `lib/commerce-db.ts` holds one of `COMMERCE_PRIVATE_PREFIXES`. No exception since CMRC-1L: the list of
-  hits outside the owner file is compared with the empty list (CMRC-1A permitted three named renderer reads, CMRC-1B
+  hits outside the owner file is compared with the empty list; renderer source must also omit `COMMERCE_TABLE_NAME` (CMRC-1A permitted three named renderer reads, CMRC-1B
   one) — so a passing run proves "backend: one file; renderer: none; packages: none" for the scanned forms. Not
   scanned: `scripts/` (the copy tool
   S19 — since CMRC-2A `test/unit/cmrc-2a-tool-kinds.test.ts` checks that no file of that tool holds a prefix as
@@ -1172,7 +1151,7 @@ files, all credential-free:
 - `test/unit/cmrc-1-self-service.test.ts` (CMRC-1B, T4) — the two handlers of `customers/self-service.ts` over the
   in-memory table: `RENDERER` and `GLOBAL_ADMIN` pass, every other caller gets 403 and no DynamoDB command; the
   tenant of every command is `x-tenant-id`; a body that is not exactly `{ email }` → 400 with no request text; the
-  commands equal the ones the renderer sent before (literals in the test); stored values pass unchanged; a DynamoDB
+  commands except the table equal the ones the renderer sent before (literals in the test); stored values pass unchanged; a DynamoDB
   failure → 500 with the route and the error's name in the log, nothing else.
   `test/unit/cmrc-1-self-service-auth.test.ts` — the real authorizer on the three route keys: no credential →
   refused; the renderer key → `RENDERER`; an admin token → admitted by the authorizer, refused by the handler.
@@ -1204,7 +1183,7 @@ files, all credential-free:
   answers 503 `commerceFrozen`, except the five scenarios refused before the guard position (listed by name: they pin
   each guard's position), and the origin check and reCAPTCHA decision of `orders/create.ts` are not reached; an
   unreadable list → the same; every reader scenario equals the golden; other tenants, an empty and an absent variable
-  → the whole trace equals the golden file byte for byte (it does not capture a golden). The second tests the parsing
+  → the whole trace equals the CMRC-4 derived golden byte for byte (it does not capture a golden). The second tests the parsing
   rules and the refusal; the third shows the three `/customer/*` reads answer a listed tenant.
 
 **The reserved-word guard (PROJECTION-RESERVED-1, `docs/slices/projection-reserved-1.md`).** The test doubles do not

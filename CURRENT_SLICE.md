@@ -12,10 +12,9 @@ LIVE `robots.txt` disallows `/cdn-cgi/`; a link with an `http:`/`https:` scheme 
 link rewriters; no Open Graph `authors`, and the JSON-LD `Article` author is the tenant as `Organization` (build 3,
 rulings after review 2). Operator gates and the staging fetch pending. Renderer and plugins only; live tenants are served by this code.
 
-Track B waits for the human on two points before `cmrc-3` (the copy rehearsal on staging) and `cmrc-4` (the
-cutover): (1) whether the operator may write `AmodxCommerceTable-staging` (the standing rule names two staging tables);
-(2) whether production holds a real customer order (CMRC-TEST-ONLY). Also open before `cmrc-4`: where the commerce
-audit entries are stored (`docs/slices/cmrc-1.md` Appendix R.1; F-CMRC2A-AUDIT).
+Track B: [cmrc-4](docs/slices/cmrc-4.md) IMPLEMENTED 2026-12-12, operator gates green, on staging, committed; awaits the production deploy. Five commerce
+kinds move at deployment. Production starts empty (no real orders per human); staging copy authorized.
+Payment note C: paid mail only, not stored. Explicit IAM review, freeze rehearsal and release still pending.
 
 `cmrc-2b` is on staging since 2026-11-28 with an empty list (`docs/slices/cmrc-2b.md` § "Closeout") and waits for the
 human's production deploy: `COMMERCE_WRITE_FREEZE_TENANTS` (a deploy-time list; `infra/deploy.sh` reads the
@@ -25,7 +24,7 @@ for a listed tenant before their first I/O; readers are not frozen.
 `scripts/migrate-commerce-private-table.ts` (+ `scripts/commerce-private-table/`) does the inventory, the copy with
 conditional writes, the content verification with a manifest, the post-cutover verification, the purge of verified
 copies and the discard under an authorization record. Its read-only modes ran on staging; its writing modes are
-proven by unit tests only until the human permits writes to the commerce staging table.
+proven by unit tests only until the authorized staging rehearsal.
 `cmrc-1l` (part L of `cmrc-1`) is on staging since 2026-11-28 (`docs/slices/cmrc-1l.md` § "Closeout") and waits for
 the human's production deploy: the order confirmation and tracking pages read the order through
 `POST /customer/order-lookup` (renderer key; 17 fields). No renderer code reads a commerce-private item any more
@@ -97,7 +96,7 @@ site; one real order with a price change in the cart; one real custom-form submi
 
 - **B commerce-private** (`cmrc-1`…`6`): mandatory (human 2026-11-20; a client with real orders is named).
   Specification `docs/slices/cmrc-1.md`; `cmrc-1a`, `cmrc-1b`, `cmrc-1l` (part L), `cmrc-2a` (the tool) and `cmrc-2b`
-  (the write freeze) are built (above); `cmrc-3`…`6` are not started. Backlog behind it: `cmrc-reviews-ask`,
+  (the write freeze) are built (above); `cmrc-3` is staging-only, `cmrc-4` built, `cmrc-5` validation and anonymous route decision and `cmrc-6` removal remain. Backlog behind it: `cmrc-reviews-ask`,
   `cmrc-withdrawal`.
 - **C customer sign-in** (`auth-1`…`7`): planned, no code; Google sign-in exists.
 - **D scheduling**: draft `sched-1` — two shapes (a slot with a practitioner, a seat in a group), booking by

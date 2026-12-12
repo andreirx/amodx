@@ -48,6 +48,8 @@ of that record). P2 of § 6 is given there as five probes that write nothing in 
 read-only before/after content comparison of the four kinds (two `plan` inventories of the `cmrc-2a` tool). `cmrc-2b` added five to
 six lines to each of the five writer files (one import, the guard), so a citation into W1-W5 below its guard is off
 by that much more.
+**Build status (2026-12-12):** `cmrc-4` built, operator gates pending ([record](cmrc-4.md)). From this slice,
+five private kinds including coupon use, hashed main mail key and reduced audit payloads; see Appendix R.5.
 The § 2.2 site table below is corrected to `a78c006`. Every other file:line citation of this document stays as read
 at `5aee9cb`. `cmrc-1a` made the twelve handler files of S1-S15 shorter by zero to nine lines each (the largest:
 `customers/get.ts`, nine), so a citation into one of them can be off by that much on the current tree
@@ -1080,3 +1082,17 @@ orders" (`docs/ROADMAP.md`, 2026-11-20) no longer applies. Consequences recorded
 - CMRC-CLIENT is asked with the Clients page (the one screen that shows shop customers and booking persons together).
 - Finding F-CMRC1-PRESIGN-ENTITLEMENT (the digital download check reads the shop's order index and cannot find a
   purchase) is independent of this track and stays open for the digital products work.
+
+### R.5 Storage and audit decisions (2026-12-12)
+
+- Human, verbatim: "no customer orders on prod, no real orders". CMRC-TEST-ONLY = B: no production
+  copy. Start empty; numbering restarts. Discard requires separate signed authorization in cmrc-6.
+- Human: the operator's staging runs may write `AmodxCommerceTable-staging`. Rehearse the copy there.
+- Operator ruling F-CMRC2A-AUDIT and, after review 1, CMRC4-PAYMENT-NOTE = C. Made under the human's standing
+  rule of 2026-11-27 (the operator applies its reviewed recommendation and records it; the human is told and
+  may overrule). Both order events keep the actor, order number and transition; no order UUID or free text.
+  Status notes remain in statusHistory. A payment note is used for the paid mail only and is not kept;
+  a refund note is used for nothing after validation. Historical audit rows remain, not covered by discard.
+- CMRC-MAIN-KEYS revised B: COUPONUSE# joins the four original families in the private table from cmrc-4.
+  The SYSTEM mail rate key stays on main with an unsalted hash; it is not secret. The T1b exceptions
+  include the two audit payloads, five table bindings and mail key only. See [cmrc-4](cmrc-4.md).

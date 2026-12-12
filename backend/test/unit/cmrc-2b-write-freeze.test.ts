@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { readFileSync } from "fs";
 import * as path from "path";
-import { GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize, type ScenarioTrace } from "./cmrc-1-command-trace.js";
+import { cutoverExpectation, GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize, type ScenarioTrace } from "./cmrc-1-command-trace.js";
 
 /**
  * CMRC-2B (docs/slices/cmrc-2b.md § Proofs) — the write freeze in the five writers W1-W5, and the readers.
  *
  * Method: the scenarios of the CMRC-1A command trace (`cmrc-1-command-trace.ts`, tenant `t1`) are run with
- * `COMMERCE_WRITE_FREEZE_TENANTS` set to different lists and compared with the CMRC-1A golden. The recorder notes every
+ * `COMMERCE_WRITE_FREEZE_TENANTS` set to different lists and compared with the CMRC-4 expectation derived from the CMRC-1A golden. The recorder notes every
  * DynamoDB command (read or write), every audit event and every mail. Two more effects are counted here, because the
  * trace replaces them without noting them: the origin check of `orders/create.ts` (`lib/tenant-verify.ts`, a DynamoDB
  * Query in production) and the reCAPTCHA decision (`lib/recaptcha.ts`). Their replacements behave exactly as the
@@ -19,7 +19,7 @@ import { GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize, type ScenarioTr
  *    pins the position of each guard;
  *  - listed: every scenario of a reader equals the golden (readers are not frozen);
  *  - unreadable list: the same as listed (fail closed, D3);
- *  - unlisted, empty, absent: the whole trace equals the golden file byte for byte.
+ *  - unlisted, empty, absent: the whole trace equals the derived golden byte for byte.
  */
 
 const spies = vi.hoisted(() => ({ verify: 0, recaptcha: 0 }));
@@ -36,8 +36,8 @@ vi.mock("../../src/lib/recaptcha.js", () => ({
 }));
 
 const VARIABLE = "COMMERCE_WRITE_FREEZE_TENANTS";
-const goldenText = readFileSync(path.join(__dirname, GOLDEN_FILE), "utf8");
-const golden = JSON.parse(goldenText) as { scenarios: Record<string, { answer: unknown; effects: unknown[] }> };
+const golden = cutoverExpectation(readFileSync(path.join(__dirname, GOLDEN_FILE), "utf8"));
+const goldenText = serialize(golden);
 
 const WRITERS = ["createOrder", "updateOrderStatus", "updateOrder", "updateCustomer", "publicUpdateCustomer"] as const;
 const READERS = ["getOrder", "listOrders", "publicGetOrder", "reportsSummary", "getCustomer", "listCustomers", "download"] as const;
@@ -131,7 +131,7 @@ describe("CMRC-2B — readers are not frozen", () => {
     });
 });
 
-describe("CMRC-2B — every other tenant: the whole trace equals the CMRC-1A golden byte for byte", () => {
+describe("CMRC-2B — every other tenant: the whole trace equals the CMRC-4 expectation derived from the CMRC-1A golden byte for byte", () => {
     it("the list names other tenants only (t9, other-shop, T1 — the case differs from t1)", () => {
         expect(unlisted.text).toBe(goldenText);
     });

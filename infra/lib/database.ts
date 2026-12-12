@@ -16,10 +16,8 @@ export class AmodxDatabase extends Construct {
     public readonly schedulingTable: dynamodb.Table;
     /**
      * Commerce-private table (CMRC-1B; docs/slices/cmrc-1.md § 5.8, decision CMRC-TABLE = B). The destination of the
-     * order and customer items that Track B moves out of the main table, which the renderer's role can read. EMPTY
-     * AND UNUSED since `cmrc-1b`: it is passed to no construct, no function has its name, no role has a statement on
-     * it — so it protects nothing yet. `cmrc-2` proves the copy tool against it; `cmrc-4` wires it into the commerce
-     * functions only.
+     * order and customer items that Track B moves out of the main table, which the renderer's role can read. CMRC-4 grants
+     * only the named CommerceApi handlers and the resource download handler access.
      */
     public readonly commerceTable: dynamodb.Table;
 
@@ -80,10 +78,9 @@ export class AmodxDatabase extends Construct {
         });
 
         // Commerce-private table (cmrc-1.md § 5.8). The settings of the scheduling table, without TTL: no commerce
-        // item needs an expiry, and a TTL attribute would delete any item that ever carries it. No GSI (the four
+        // item needs an expiry, and a TTL attribute would delete any item that ever carries it. No GSI (the five
         // moved key families take part in no index, cmrc-1.md § 2.4) and no stream. RETAIN: neither a stack delete
-        // nor a revert of this declaration deletes orders — so after a rollback the empty table stays and must be
-        // deleted by hand before the next deploy of this declaration (docs/slices/cmrc-1b.md § Rollback).
+        // nor a revert of this declaration deletes orders. A CMRC-4 rollback keeps this declaration and the data.
         this.commerceTable = new dynamodb.Table(scope, 'CommerceTable', {
             tableName: `AmodxCommerceTable${suffix}`,
             partitionKey: { name: 'PK', type: dynamodb.AttributeType.STRING },

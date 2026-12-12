@@ -2135,14 +2135,8 @@ describe('SCHED-1B — the inert scheduling-private table', () => {
     });
 
     // ────────────────────────────────────────────────────────────────────────────────────────────
-    // CMRC-1B — test T7 (docs/slices/cmrc-1b.md § Proofs; docs/slices/cmrc-1.md § 5.8, § 5.9): the EMPTY commerce-private
-    // table that nothing uses, and the renderer-key read routes of the CommerceApi nested stack — two of CMRC-1B (the
-    // account pages) and, since CMRC-1L (docs/slices/cmrc-1l.md), a third (the order pages), wired the same way: the
-    // rows below run for every entry of `ROUTES`. Inside the SCHED-1B block so that the IAM reading rule above (every
-    // value matched as a whole against a closed list of shapes) is the one used: "no role has a statement on the
-    // table" is an absence claim and must not pass by not understanding a value.
-    // ────────────────────────────────────────────────────────────────────────────────────────────
-    describe('CMRC-1B / CMRC-1L — the unused commerce-private table and the three customer read routes', () => {
+    // CMRC-4 uses the same closed IAM shapes as scheduling, including nested parameter resolution.
+    describe('CMRC-4 — commerce table access and the three renderer-key routes', () => {
         const COMMERCE = 'AmodxCommerceTable-test';
         const ROUTES = [
             { key: 'POST /customer/order-history', construct: 'CustomerOrderHistoryFunc', handler: 'index.orderHistoryHandler' },
@@ -2198,52 +2192,89 @@ describe('SCHED-1B — the inert scheduling-private table', () => {
             expect(parentTable(SCHEDULING).resource.Properties.TimeToLiveSpecification).toBeDefined();
         });
 
-        test('(cmrc1b-2) nothing uses the table: no resource, output or parameter of any template names it; no function variable holds it; no IAM grant denotes it', () => {
+        test('(cmrc4) exactly five writers and ten readers have the private binding and their precise grant', () => {
             const tree = realTree();
             const commerce = parentTable(COMMERCE);
             const scheduling = parentTable(SCHEDULING);
             const main = parentTable(MAIN);
 
-            // 1. Mention scan over every resource (functions and their variables, roles, policies, nested-stack
-            //    parameters), output and parameter of every template.
-            expect(referrers(tree, commerce)).toEqual([]);
-            // Positive controls: the same scan finds the main table's referrers, and each mention form of this table.
-            expect(referrers(tree, main).length).toBeGreaterThan(0);
+            // Positive controls for the mention detector.
             const id = commerce.logicalId;
             for (const mention of [
                 { Ref: id }, { 'Fn::GetAtt': [id, 'Arn'] }, { 'Fn::GetAtt': `${id}.Arn` }, { 'Fn::Sub': `\${${id}}` }, { 'Fn::Sub': `\${${id}.Arn}` },
                 `arn:aws:dynamodb:eu-central-1:111111111111:table/${COMMERCE}`, { DependsOn: [id] },
             ]) {
-                const withMention: Tree = [{ Resources: { ...tree[0].Resources, Probe: { Type: 'AWS::Lambda::Function', Properties: { Environment: { Variables: { X: mention } } } } } }, ...tree.slice(1)];
+                const withMention: Tree = [{ Resources: { Probe: { Type: 'AWS::Lambda::Function', Properties: { Environment: { Variables: { X: mention } } } } } }];
                 expect({ mention, found: referrers(withMention, commerce) }).toEqual({ mention, found: ['template[0].Resources.Probe'] });
             }
 
-            // 2. Function variables, by name and by value (the name `cmrc-4` will introduce must not exist yet).
-            const variables = allTemplates.flatMap((t) => Object.values(t.findResources('AWS::Lambda::Function')))
-                .map((fn: any) => fn.Properties.Environment?.Variables ?? {});
-            expect(variables.some((v) => Object.prototype.hasOwnProperty.call(v, 'TABLE_NAME'))).toBe(true);   // control
-            // A variable NAMED for a commerce table (CMRC-2B: the rule was `/COMMERCE/i`, which also refused
-            // COMMERCE_WRITE_FREEZE_TENANTS — a tenant list on the five writers, `(cmrc2b-1)` — that names no table).
-            const namesCommerceTable = (name: string) => /COMMERCE.*TABLE|TABLE.*COMMERCE/i.test(name);
-            expect(['COMMERCE_TABLE_NAME', 'COMMERCE_TABLE', 'TABLE_NAME_COMMERCE'].every(namesCommerceTable)).toBe(true);   // control
-            expect(['COMMERCE_WRITE_FREEZE_TENANTS', 'TABLE_NAME'].some(namesCommerceTable)).toBe(false);                    // control
-            expect(variables.filter((v) => Object.keys(v).some(namesCommerceTable))).toEqual([]);
-            expect(variables.filter((v) => JSON.stringify(v).includes('AmodxCommerceTable'))).toEqual([]);
-
-            // 3. IAM, by the reading rule of this block: every policy of the tree has a recognised shape and every DynamoDB
-            //    grant denotes a table as a whole (a wildcard grant would be a shape violation). The tables denoted: the
-            //    main table, the renderer's OpenNext tag-cache table, and (flagged by the rule as its own subject) the
-            //    scheduling table — never this one.
+            const writers = ['CreateOrderFunc', 'UpdateOrderStatusFunc', 'UpdateOrderFunc', 'UpdateCustomerFunc', 'PublicUpdateCustomerFunc'];
+            const readers = ['ListOrdersFunc', 'GetOrderFunc', 'PublicGetOrderFunc', 'ListCustomersFunc', 'GetCustomerFunc',
+                'ReportsSummaryFunc', ...ROUTES.map(r => r.construct), 'ApiGetResourceFunc'];
+            const mainUsers = ['CreateOrderFunc', 'UpdateOrderStatusFunc', 'UpdateOrderFunc', 'ApiGetResourceFunc'];
+            const writeActions = ['dynamodb:BatchWriteItem', 'dynamodb:DeleteItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'];
+            const params = parentParameterValues(tree);
+            const aliases = [...params].filter(([, value]) => namesTable(value, commerce)).map(([logicalId]) => ({ logicalId }));
+            const mentions = (v: unknown) => namesTable(v, commerce) || aliases.some(alias => namesTable(v, alias));
             const read = readIam(tree);
             expect(read.violations).toEqual([]);
             const result = checkDynamodbGrants(read.located, tree, scheduling);
             expect(result.violations.filter((v) => !v.endsWith(': denotes the scheduling table'))).toEqual([]);
-            expect(result.resolved).toContain(main.logicalId);   // control: the rule resolves grants
-            expect(result.resolved).not.toContain(commerce.logicalId);
+            const at = templateOfRoute(ROUTES[0].key);
+            const seen: string[] = [];
+            const grants = read.located.filter(l => mentions(l.statement));
+            const matched = new Set<Located>();
+            const ids = new Set<string>();
+            for (const [i, t] of tree.entries()) {
+                const resources = Object.entries(t.Resources) as [string, any][];
+                const functions = resources.filter(([, r]) => r.Type === 'AWS::Lambda::Function');
+                for (const [fnId, fn] of functions) {
+                    const name = fnId.replace(/[0-9A-F]{8}$/, '');
+                    const writer = writers.includes(name);
+                    const vars = fn.Properties.Environment?.Variables ?? {};
+                    const keys = Object.keys(vars).filter(k => /COMMERCE.*TABLE|TABLE.*COMMERCE/i.test(k) || mentions(vars[k]));
+                    if (!writer && !readers.includes(name)) {
+                        expect({ fnId, keys }).toEqual({ fnId, keys: [] });
+                        continue;
+                    }
+                    seen.push(name);
+                    ids.add(fnId);
+                    expect(i).toBe(name === 'ApiGetResourceFunc' ? 0 : at);
+                    expect(keys).toEqual(['COMMERCE_TABLE_NAME']);
+                    const binding = vars.COMMERCE_TABLE_NAME;
+                    expect(isRefTo(binding)).toBe(true);
+                    expect(i === 0 ? binding : params.get(binding.Ref)).toEqual({ Ref: id });
+                    const role = fn.Properties.Role['Fn::GetAtt'][0];
+                    expect(functions.filter(([, f]) => f.Properties.Role?.['Fn::GetAtt']?.[0] === role)).toHaveLength(1);
+                    const reaching = read.located.filter(l => l.template === i && l.roles.includes(role));
+                    const tables = checkDynamodbGrants(reaching, tree, scheduling);
+                    expect(tables.violations).toEqual([]);
+                    expect(tables.resolved).toEqual((mainUsers.includes(name) ? [main.logicalId, id] : [id]).sort());
+                    const actions: string[] = [];
+                    for (const l of reaching.filter(l => grants.includes(l))) {
+                        matched.add(l);
+                        ids.add(l.where.split('.')[1]);
+                        expect(l.roles).toEqual([role]);
+                        expect(l.statement.Effect).toBe('Allow');
+                        expect(l.statement.NotAction).toBeUndefined();
+                        expect(l.statement.Condition).toBeUndefined();
+                        const targets = ([] as unknown[]).concat(l.statement.Resource).map(r => tableOf(r, i, tree));
+                        expect(targets).toContain(id);
+                        actions.push(...(actionsOf(l.statement, 'Action') ?? ['invalid']));
+                    }
+                    expect({ name, actions: actions.sort() }).toEqual({ name, actions: [...READ_ACTIONS, ...(writer ? writeActions : [])].sort() });
+                }
+            }
+            expect(seen.sort()).toEqual([...writers, ...readers].sort());
+            expect(grants.filter(l => !matched.has(l))).toEqual([]);
+            for (const [key, r] of Object.entries(tree[0].Resources) as [string, any][]) {
+                if (r.Type === 'AWS::CloudFormation::Stack' && mentions(r.Properties.Parameters)) ids.add(key);
+            }
+            console.log('(cmrc4) diff ids: ' + [...ids].sort().join(' '));
             const tagCache = Object.keys(tree[0].Resources).filter((x) => x.startsWith('RendererHostingTagCacheTable') && tree[0].Resources[x].Type === 'AWS::DynamoDB::Table');
             expect(tagCache).toHaveLength(1);
-            expect(result.resolved).toEqual([main.logicalId, tagCache[0]].sort());
-            // Positive control: a grant on this table IS resolved to it (so its absence above is a finding, not blindness).
+            expect(result.resolved).toEqual([main.logicalId, id, tagCache[0]].sort());
+            // Positive control for a direct grant.
             const granted: Tree = [{
                 Resources: {
                     ...Object.fromEntries(Object.entries(tree[0].Resources).filter(([, r]: [string, any]) => r.Type === 'AWS::DynamoDB::Table')),
@@ -2281,9 +2312,9 @@ describe('SCHED-1B — the inert scheduling-private table', () => {
             }
         });
 
-        test('(cmrc1b-4) each of the three functions: TABLE_NAME (the main table) is its only variable; its role is its own and every statement on it is a read of the main table — no write, no SES, no event bus, no secret, no invoke; every OTHER commerce function keeps the event-bus grant', () => {
+        test('(cmrc1b-4) each of the three functions: COMMERCE_TABLE_NAME (the commerce table) is its only variable; its role is its own and every statement on it is a read of the commerce table — no write, no SES, no event bus, no secret, no invoke; every OTHER commerce function keeps the event-bus grant', () => {
             const tree = realTree();
-            const main = parentTable(MAIN);
+            const commerce = parentTable(COMMERCE);
             const at = templateOfRoute(ROUTES[0].key);
             const json = tree[at];
             const read = readIam(tree);
@@ -2295,11 +2326,11 @@ describe('SCHED-1B — the inert scheduling-private table', () => {
                 expect(fns).toHaveLength(1);
                 const [fnId, fn] = fns[0];
 
-                // Variables: exactly TABLE_NAME (the main table's name, passed by the parent). No event bus, no renderer
+                // Variables: exactly COMMERCE_TABLE_NAME (the commerce table's name, passed by the parent). No event bus, no renderer
                 // URL, no revalidation secret, no SES sender.
                 const vars = fn.Properties.Environment.Variables;
-                expect(Object.keys(vars)).toEqual(['TABLE_NAME']);
-                expect(parentParameterValues(tree).get(vars.TABLE_NAME.Ref)).toEqual({ Ref: main.logicalId });
+                expect(Object.keys(vars)).toEqual(['COMMERCE_TABLE_NAME']);
+                expect(parentParameterValues(tree).get(vars.COMMERCE_TABLE_NAME.Ref)).toEqual({ Ref: commerce.logicalId });
 
                 // The role: this function's only, with the one AWS-managed logging policy.
                 const roleId = fn.Properties.Role['Fn::GetAtt'][0] as string;
@@ -2309,7 +2340,7 @@ describe('SCHED-1B — the inert scheduling-private table', () => {
                 expect(json.Resources[roleId].Properties.Policies).toBeUndefined();
 
                 // Every statement that reaches the role (CDK writes `grantReadData` as two: the item reads, and the two
-                // stream-read actions): each is an Allow of DynamoDB read actions on the main table (and its indexes).
+                // stream-read actions): each is an Allow of DynamoDB read actions on the commerce table.
                 // Together they are exactly the read set — so there is no write, no `ses:`, no `events:PutEvents`, no
                 // `secretsmanager:`, no `lambda:InvokeFunction`, no wildcard.
                 const reaching = read.located.filter((l) => l.template === at && l.roles.includes(roleId));
@@ -2319,7 +2350,7 @@ describe('SCHED-1B — the inert scheduling-private table', () => {
                     expect(statement.NotAction).toBeUndefined();
                     const tables = ([] as unknown[]).concat(statement.Resource).map((r) => tableOf(r, at, tree));
                     expect(tables.length).toBeGreaterThan(0);
-                    expect([...new Set(tables)]).toEqual([main.logicalId]);
+                    expect([...new Set(tables)]).toEqual([commerce.logicalId]);
                 }
                 expect(reaching.flatMap(({ statement }) => actionsOf(statement, 'Action') ?? ['<not a string list>']).sort()).toEqual(READ_ACTIONS);
 

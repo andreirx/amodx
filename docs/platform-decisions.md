@@ -149,6 +149,11 @@ reads. The mitigation is to keep renderer routes narrow (self-service only) and 
 move private data out of renderer IAM reach (see `plan-commerce-private-table.md`),
 not to pretend the renderer is untrusted.
 
+Storage implementation (CMRC-4, 2026-12-12, not a change of authority): after cutover, the backend
+uses `AmodxCommerceTable<suffix>` for orders, customer profiles, order indexes, order counters and
+coupon-use counters. The renderer has no grant there. Old main-table copies remain reachable until
+CMRC-6; historical audit residue and the hashed mail limit are separate risks (see `slices/cmrc-4.md`).
+
 ### Booking-token variant (amendment 2026-11-21, SCHED-1)
 
 Ratified by the human on 2026-11-21 (SCHED-PD-AMENDMENT = accept; text of `docs/slices/sched-1.md` § 16.3).

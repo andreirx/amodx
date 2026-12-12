@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 /**
  * CMRC-1A, test T1b (docs/slices/cmrc-1a.md § Proofs; docs/slices/cmrc-1.md § 5.9) — the command trace of the twelve
- * handler files that read or write a commerce-private key (`ORDER#`, `CUSTORDER#`, `CUSTOMER#`, `COUNTER#ORDER`).
+ * handler files that read or write a commerce-private key (`ORDER#`, `CUSTORDER#`, `CUSTOMER#`, `COUNTER#ORDER`, `COUPONUSE#`).
  *
  * What it is: a recorder and a list of scenarios. A scenario calls ONE real handler with one event. The recorder
  * replaces the modules through which a handler causes an effect, answers each DynamoDB command from the scenario's
@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
  * Why: requirement C2 says the re-pointing to `lib/commerce-db.ts` changes no command and no answer. The trace of
  * the baseline commit is stored in `fixtures/cmrc-1-command-trace.baseline.json` (the golden);
  * `cmrc-1-command-trace.test.ts` runs the same scenarios on the current code and compares. `cmrc-4` reuses the
- * golden: its only permitted differences are the `TableName` values of the moved kinds (cmrc-1.md § 6).
+ * golden: its only permitted differences are moved table names, the mail key and two audit payloads (cmrc-4.md).
  *
  * This module imports no handler at load time. The two test files register their `vi.mock` factories (which read the
  * replacement modules exported here), then call `runTrace()`, which imports the handlers. A static handler import
@@ -308,7 +308,7 @@ export const SCENARIOS: readonly Scenario[] = [
         script: { items: CATALOG, transact: () => { throw Object.assign(new Error("Internal server error"), { name: "InternalServerError" }); } } },
     { name: "create: mail counter at the limit → 201, no mail", handler: "createOrder",
         event: checkout({ items: ONE }),
-        script: { items: { ...CATALOG, [key("EMAILLIMIT#buyer@example.com", "SYSTEM")]: { hour: Math.floor(Date.parse(TRACE_TIME) / 3600000), count: 5 } } } },
+        script: { items: { ...CATALOG, [key(`MAILRATE#${createHash("sha256").update("buyer@example.com").digest("hex")}`, "SYSTEM")]: { hour: Math.floor(Date.parse(TRACE_TIME) / 3600000), count: 5 } } } },
 
     // S5 — GET /orders/{id} (orders/get.ts)
     { name: "order get: found → 200", handler: "getOrder", event: authed(ADMIN, byId), script: { items: ORDER_ITEMS() } },
@@ -490,4 +490,36 @@ export async function runTrace(): Promise<{ traceTime: string; scenarios: Record
         quiet.forEach((spy) => spy.mockRestore());
     }
     return { traceTime: TRACE_TIME, scenarios };
+}
+
+/** Apply only CMRC-4's approved differences to a fresh parse of the stored CMRC-1A trace.
+ * Both T1b and the freeze regression compare real effects with this independent expectation. */
+export function cutoverExpectation(goldenText: string) {
+    const golden = JSON.parse(goldenText);
+
+    function relocate(input: any) {
+        const key = input.Key ?? input.Item;
+        const sk = key?.SK ?? input.ExpressionAttributeValues[":sk"];
+        if (/^(ORDER#|CUSTORDER#|CUSTOMER#|COUNTER#ORDER$|COUPONUSE#)/.test(sk)) {
+            input.TableName = "test-commerce";
+        } else if (key?.PK === "SYSTEM" && sk.startsWith("EMAILLIMIT#")) {
+            key.SK = "MAILRATE#" + createHash("sha256").update(sk.slice("EMAILLIMIT#".length)).digest("hex");
+        }
+    }
+
+    for (const { effects } of Object.values<{ effects: any[] }>(golden.scenarios)) {
+        for (const effect of effects) {
+            if (effect.kind === "dynamodb") {
+                if (effect.command === "TransactWriteCommand") {
+                    for (const item of effect.input.TransactItems) relocate(item.Put ?? item.Update);
+                } else {
+                    relocate(effect.input);
+                }
+            } else if (effect.kind === "audit" && ["UPDATE_ORDER_PAYMENT", "UPDATE_ORDER_STATUS"].includes(effect.params.action)) {
+                delete effect.params.target.id;
+                delete effect.params.details.note;
+            }
+        }
+    }
+    return golden as { scenarios: Record<string, ScenarioTrace> };
 }

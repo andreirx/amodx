@@ -1,12 +1,11 @@
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { readFileSync } from "fs";
 import * as path from "path";
-import { GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize } from "./cmrc-1-command-trace.js";
+import { cutoverExpectation, GOLDEN_FILE, SCENARIOS, canonical, runTrace, serialize } from "./cmrc-1-command-trace.js";
 
 /**
- * CMRC-1A, test T1b — requirement C2 (docs/slices/cmrc-1a.md § Proofs; docs/slices/cmrc-1.md § 5.2, § 5.9): the twelve
- * handler files that read or write a commerce-private key send the same DynamoDB commands, cause the same audit
- * events and mails in the same order, and give the same HTTP answers as the baseline commit `a78c006`.
+ * CMRC-4, T1b: transform only the expected side of the CMRC-1A trace. Keep the key grammar
+ * independent of commerce-db.ts. Never transform handler output or rewrite the stored capture.
  *
  * The scenarios and the recorder are in `cmrc-1-command-trace.ts`. The golden was written by
  * `cmrc-1-command-trace.capture.test.ts` on the baseline (procedure in that file's header). A difference here means a
@@ -23,9 +22,9 @@ vi.mock("@aws-sdk/client-ses", async () => (await import("./cmrc-1-command-trace
 vi.mock("@aws-sdk/s3-request-presigner", async () => (await import("./cmrc-1-command-trace.js")).presignerModule);
 
 const goldenText = readFileSync(path.join(__dirname, GOLDEN_FILE), "utf8");
-const golden = JSON.parse(goldenText) as { scenarios: Record<string, unknown> };
+const golden = cutoverExpectation(goldenText);
 
-describe("CMRC-1A T1b — command trace equal to the baseline golden", () => {
+describe("CMRC-4 T1b — only the authorized storage, mail key and audit deltas", () => {
     let trace: Awaited<ReturnType<typeof runTrace>>;
     beforeAll(async () => { trace = await runTrace(); }, 120_000);
 
@@ -38,7 +37,7 @@ describe("CMRC-1A T1b — command trace equal to the baseline golden", () => {
         expect(canonical(trace.scenarios[name])).toEqual(golden.scenarios[name]);
     });
 
-    it("the whole trace serializes to the golden file, byte for byte", () => {
-        expect(serialize(trace)).toBe(goldenText);
+    it("the whole trace serializes to the derived expectation, byte for byte", () => {
+        expect(serialize(trace)).toBe(serialize(golden));
     });
 });

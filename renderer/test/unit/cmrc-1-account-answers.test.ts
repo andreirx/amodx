@@ -76,12 +76,18 @@ async function localBackend(url: string | URL | Request, init: RequestInit = {})
     const handlerName = ROUTE_HANDLER[`${init.method ?? "GET"} ${new URL(String(url)).pathname}`];
     if (handlerName === undefined) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     const handlers = await import(/* @vite-ignore */ BACKEND_HANDLERS);
-    const answer = await handlers[handlerName]({
-        headers,
-        body: init.body,
-        requestContext: { authorizer: { lambda: { sub: "renderer", role: "RENDERER", tenantId: "ALL" } } },
-    });
-    return new Response(answer.body, { status: answer.statusCode, headers: answer.headers });
+    // Only the in-process backend has the private binding, never the renderer under test.
+    vi.stubEnv("COMMERCE_TABLE_NAME", "test-commerce");
+    try {
+        const answer = await handlers[handlerName]({
+            headers,
+            body: init.body,
+            requestContext: { authorizer: { lambda: { sub: "renderer", role: "RENDERER", tenantId: "ALL" } } },
+        });
+        return new Response(answer.body, { status: answer.statusCode, headers: answer.headers });
+    } finally {
+        vi.unstubAllEnvs();
+    }
 }
 
 const SHOP = "TENANT#tenant-shop";

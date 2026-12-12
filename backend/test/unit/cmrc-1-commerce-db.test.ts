@@ -1,29 +1,33 @@
 import { describe, it, expect, vi } from "vitest";
 
-/**
- * CMRC-1A, test T2 (docs/slices/cmrc-1a.md § Proofs; docs/slices/cmrc-1.md § 5.9) — `lib/commerce-db.ts`: each
- * reference yields exactly the key the handlers wrote before the module existed, with the table the module is bound
- * to. In CMRC-1A that table is `TABLE_NAME` of `lib/db.js` (the main table). The expected keys are written here as
- * literals on purpose: this file is the independent statement of the stored key format.
- *
- * Credential-free: `db.js` is replaced, so no DynamoDB client is created.
- */
-
-vi.mock("../../src/lib/db.js", () => ({ db: {}, TABLE_NAME: "main-table-of-the-test" }));
-
+// Independent key and table expectations, not derived from the production prefix list.
 import {
-    COMMERCE_PRIVATE_PREFIXES, orderRef, customerRef, customerOrderRef, orderCounterRef,
+    COMMERCE_PRIVATE_PREFIXES, orderRef, customerRef, customerOrderRef, orderCounterRef, couponUseRef,
     ordersQuery, customersQuery, customerOrdersQuery, orderIdOfCustomerOrder,
 } from "../../src/lib/commerce-db.js";
 
-const TABLE = "main-table-of-the-test";
+const TABLE = "test-commerce";
 const KEY_CONDITION = "PK = :pk AND begins_with(SK, :sk)";
 
-describe("CMRC-1A T2 — item references: the table and the full key", () => {
+it.each([undefined, "", "   "])("imports without a binding but refuses item and query references (%j)", async (value) => {
+    vi.stubEnv("COMMERCE_TABLE_NAME", value);
+    try {
+        vi.resetModules();
+        const refs = await import("../../src/lib/commerce-db.js");
+        expect(refs.COMMERCE_PRIVATE_PREFIXES).toHaveLength(5);
+        expect(() => refs.orderRef("t", "o")).toThrow("COMMERCE_TABLE_NAME");
+        expect(() => refs.ordersQuery("t")).toThrow("COMMERCE_TABLE_NAME");
+    } finally {
+        vi.unstubAllEnvs();
+    }
+});
+
+describe("CMRC-4 T2 — item references: the table and the full key", () => {
     it.each([
         ["orderRef", orderRef("t1", "o-1"), "ORDER#o-1"],
         ["customerRef", customerRef("t1", "buyer@example.com"), "CUSTOMER#buyer@example.com"],
         ["customerOrderRef", customerOrderRef("t1", "buyer@example.com", "o-1"), "CUSTORDER#buyer@example.com#o-1"],
+        ["couponUseRef", couponUseRef("t1", "cp", "ab".repeat(32)), "COUPONUSE#cp#" + "ab".repeat(32)],
         ["orderCounterRef", orderCounterRef("t1"), "COUNTER#ORDER"],
     ])("%s → exactly { TableName, Key: { PK, SK } }", (_name, ref, sk) => {
         expect(ref).toEqual({ TableName: TABLE, Key: { PK: "TENANT#t1", SK: sk } });
@@ -69,13 +73,13 @@ describe("CMRC-1A T2 — prefix queries: the table and the key condition of one 
 });
 
 describe("CMRC-1A T2 — the prefix list", () => {
-    it("lists exactly the four commerce-private prefixes", () => {
-        expect([...COMMERCE_PRIVATE_PREFIXES]).toEqual(["ORDER#", "CUSTORDER#", "CUSTOMER#", "COUNTER#ORDER"]);
+    it("lists exactly the five commerce-private prefixes", () => {
+        expect([...COMMERCE_PRIVATE_PREFIXES]).toEqual(["ORDER#", "CUSTORDER#", "CUSTOMER#", "COUNTER#ORDER", "COUPONUSE#"]);
     });
 
     it("every reference function builds a sort key that starts with a listed prefix", () => {
         const sortKeys = [
-            orderRef("t", "x").Key.SK, customerRef("t", "x").Key.SK, customerOrderRef("t", "x", "y").Key.SK, orderCounterRef("t").Key.SK,
+            orderRef("t", "x").Key.SK, customerRef("t", "x").Key.SK, customerOrderRef("t", "x", "y").Key.SK, orderCounterRef("t").Key.SK, couponUseRef("t", "cp", "ab".repeat(32)).Key.SK,
             ordersQuery("t").ExpressionAttributeValues[":sk"], customersQuery("t").ExpressionAttributeValues[":sk"],
             customerOrdersQuery("t", "x").ExpressionAttributeValues[":sk"],
         ];

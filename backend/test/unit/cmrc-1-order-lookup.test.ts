@@ -30,7 +30,7 @@ import { MemoryTable } from "./memory-table.js";
 import { DYNAMO_RESERVED_WORDS } from "../../src/lib/dynamo-reserved-words.js";
 import { orderLookupHandler } from "../../src/customers/self-service.js";
 
-const TABLE = "main-table-of-the-test";
+const TABLE = "test-commerce";
 const ROUTE = "POST /customer/order-lookup";
 const RENDERER = { sub: "renderer", role: "RENDERER", tenantId: "ALL" };
 const NOT_FOUND = { status: 404, body: { code: "notFound" } };
@@ -305,7 +305,7 @@ describe(`CMRC-1L T4 — ${ROUTE}: the answer`, () => {
 describe(`CMRC-1L T4 — ${ROUTE}: a DynamoDB failure`, () => {
     it("→ 500 { code: internal }; the log line has the route and the error's NAME only — no message, no email, no order id", async () => {
         seam.send = async () => {
-            throw Object.assign(new Error("request for sentinel-order of sentinel.visitor@example.test on table/main-table-of-the-test failed"), { name: "ProvisionedThroughputExceededException" });
+            throw Object.assign(new Error("request for sentinel-order of sentinel.visitor@example.test on table/test-commerce failed"), { name: "ProvisionedThroughputExceededException" });
         };
         const res = await orderLookupHandler(event({ body: { orderId: "sentinel-order", email: "sentinel.visitor@example.test" } }));
         expect(answerOf(res)).toEqual({ status: 500, body: { code: "internal" } });

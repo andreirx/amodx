@@ -303,7 +303,7 @@ describe("COUPON-FIX-1 B — perCustomerLimit (rule 6, § 6 finding 1)", () => {
         expect(use.Update!.Key).toEqual({ PK: "TENANT#t1", SK: BUYER_SK });
         expect(use.Update!.ConditionExpression).toBe(PER_CUSTOMER_CONDITION);
         expect(String(use.Update!.Key!.SK)).not.toContain("@");
-        expect(couponUseReads().map((c) => c.input)).toEqual([{ TableName: "test-table", Key: { PK: "TENANT#t1", SK: BUYER_SK }, ConsistentRead: true }]);
+        expect(couponUseReads().map((c) => c.input)).toEqual([{ TableName: "test-commerce", Key: { PK: "TENANT#t1", SK: BUYER_SK }, ConsistentRead: true }]);
 
         ddbSend.mockClear();
         const again = await call({ items: ONE, couponCode: "TEN", customerEmail: "  Buyer@Example.COM " });

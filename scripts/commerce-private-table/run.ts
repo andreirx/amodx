@@ -1,6 +1,6 @@
 import { DeleteItemCommand, GetItemCommand, PutItemCommand, QueryCommand, type AttributeValue } from "@aws-sdk/client-dynamodb";
 import { normalizeEmail } from "@amodx/shared";
-import { COMMERCE_PRIVATE_PREFIXES, customerOrderRef, customerRef } from "../../backend/src/lib/commerce-db.js";
+import { COMMERCE_PRIVATE_PREFIXES, CUSTOMER_ORDER_PREFIX, CUSTOMER_PREFIX } from "../../backend/src/lib/commerce-db.js";
 import { canonicalize, pathText, sha256Hex, type HashedItem, type ItemKey } from "./canonical-item.js";
 import {
     authorizationRefusalText, buildManifest, contentDifferences, copyVerdict, discardVerdict, entriesOfTenants, inventoryText,
@@ -93,13 +93,13 @@ const isConditionalCheckFailed = (error: unknown): boolean =>
     typeof error === "object" && error !== null && (error as { name?: unknown }).name === "ConditionalCheckFailedException";
 
 /**
- * How a sort key holds an email, for every kind that holds one — built from the key functions of `commerce-db.ts`, the
+ * How a sort key holds an email, for every kind that holds one — built from the unbound prefixes of `commerce-db.ts`, the
  * owner of the key grammar (`<prefix><email>` and `<prefix><email>#<orderId>`), and from the old mail-counter prefix.
  * `cmrc-2a-tool.test.ts` proves the forms against keys those functions build, with `#` inside the address.
  */
 export const EMAIL_KEY_FORMS: readonly EmailKeyForm[] = [
-    { prefix: customerRef("", "").Key.SK, form: "emailToEnd" },
-    { prefix: customerOrderRef("", "", "").Key.SK.slice(0, -1), form: "emailThenLastHash" },
+    { prefix: CUSTOMER_PREFIX, form: "emailToEnd" },
+    { prefix: CUSTOMER_ORDER_PREFIX, form: "emailThenLastHash" },
     { prefix: OLD_MAIL_COUNTER_PREFIX, form: "emailToEnd" },
 ];
 
@@ -706,7 +706,7 @@ export async function run(request: Request, ports: Ports): Promise<0 | 1> {
 }
 
 export function helpText(): string[] {
-    const emailKeyExample = customerRef("<tenant>", "<email>").Key.SK;
+    const emailKeyExample = `${CUSTOMER_PREFIX}<email>`;
     return [
         "AMODX commerce-private table tool (docs/slices/cmrc-2a.md, with the operator runbook)",
         "",

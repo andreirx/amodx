@@ -79,7 +79,7 @@ describe("PAY-1 — allowed transitions", () => {
 
         expect(updates()).toHaveLength(1);
         expect(updates()[0].input).toEqual({
-            TableName: "test-table",
+            TableName: "test-commerce",
             Key: ORDER_KEY,
             UpdateExpression: "SET #paymentStatus = :next, #updatedAt = :now, #paidAt = :now",
             ConditionExpression: "attribute_exists(SK) AND #paymentStatus = :previous",
@@ -92,8 +92,8 @@ describe("PAY-1 — allowed transitions", () => {
             tenantId: "t1",
             actor: { id: "u1", email: "owner@t1.test" },
             action: "UPDATE_ORDER_PAYMENT",
-            target: { id: "o1", title: "PPB-0042" },
-            details: { previous: "pending", next: "paid", note: "Bank statement 12" },
+            target: { title: "PPB-0042" },
+            details: { previous: "pending", next: "paid" },
             ip: "127.0.0.1",
         });
 
@@ -116,13 +116,13 @@ describe("PAY-1 — allowed transitions", () => {
         expect(input.ExpressionAttributeValues).toEqual({ ":next": "paid", ":now": NOW });
         expect(input.UpdateExpression).toBe("SET #paymentStatus = :next, #updatedAt = :now, #paidAt = :now");
         expect(mockAudit).toHaveBeenCalledTimes(1);
-        expect(mockAudit.mock.calls[0][0].details).toEqual({ previous: "pending", next: "paid", note: undefined });
+        expect(mockAudit.mock.calls[0][0].details).toStrictEqual({ previous: "pending", next: "paid" });
         expect(sesSend).toHaveBeenCalledTimes(1);
     });
 
     it("paid → refunded: 200; refundedAt; audit; no mail", async () => {
         mockDb({ order: baseOrder({ paymentStatus: "paid" }) });
-        const res = await call({ paymentStatus: "refunded" });
+        const res = await call({ paymentStatus: "refunded", note: "not stored" });
         expect(res.statusCode).toBe(200);
         expect(updates()).toHaveLength(1);
         expect(updates()[0].input).toMatchObject({
@@ -131,7 +131,9 @@ describe("PAY-1 — allowed transitions", () => {
             ExpressionAttributeValues: { ":next": "refunded", ":previous": "paid" },
         });
         expect(mockAudit).toHaveBeenCalledTimes(1);
-        expect(mockAudit.mock.calls[0][0]).toMatchObject({ action: "UPDATE_ORDER_PAYMENT", details: { previous: "paid", next: "refunded" } });
+        expect(mockAudit.mock.calls[0][0].action).toBe("UPDATE_ORDER_PAYMENT");
+        expect(mockAudit.mock.calls[0][0].target).toStrictEqual({ title: "PPB-0042" });
+        expect(mockAudit.mock.calls[0][0].details).toStrictEqual({ previous: "paid", next: "refunded" });
         expect(sesSend).not.toHaveBeenCalled();
     });
 });
@@ -304,12 +306,12 @@ describe("PAY-1 — the 'paid' mail", () => {
 });
 
 /**
- * Golden: a patch without `paymentStatus` sends the same `UpdateCommand` input as before PAY-1. The expected objects
+ * Golden: a patch without `paymentStatus` sends the same `UpdateCommand` input as before PAY-1 except for the CMRC-4 table. The expected objects
  * are what `orders/update.ts` at c1e8a9b builds (allowlist loop in the order trackingNumber, internalNotes,
  * estimatedDeliveryDate; condition `attribute_exists(SK)`). The same `it`s were run against the c1e8a9b handler;
  * the build record of docs/slices/pay-1.md holds that run.
  */
-describe("PAY-1 — patch without paymentStatus: request and stored update equal to before", () => {
+describe("PAY-1 — patch without paymentStatus: unchanged patch on the commerce table", () => {
     it("trackingNumber + internalNotes + estimatedDeliveryDate: golden UpdateCommand input, 200 'Order updated'", async () => {
         mockDb({ order: baseOrder() });
         const res = await call({ estimatedDeliveryDate: "2026-12-01", internalNotes: "call first", trackingNumber: "AWB1" });
@@ -317,7 +319,7 @@ describe("PAY-1 — patch without paymentStatus: request and stored update equal
         expect(json(res)).toEqual({ message: "Order updated" });
         expect(commands()).toHaveLength(1);
         expect(updates()[0].input).toEqual({
-            TableName: "test-table",
+            TableName: "test-commerce",
             Key: ORDER_KEY,
             UpdateExpression: "SET #updatedAt = :updatedAt, #trackingNumber = :trackingNumber, #internalNotes = :internalNotes, #estimatedDeliveryDate = :estimatedDeliveryDate",
             ExpressionAttributeNames: { "#updatedAt": "updatedAt", "#trackingNumber": "trackingNumber", "#internalNotes": "internalNotes", "#estimatedDeliveryDate": "estimatedDeliveryDate" },
@@ -332,7 +334,7 @@ describe("PAY-1 — patch without paymentStatus: request and stored update equal
         mockDb({ order: baseOrder() });
         await call({ trackingNumber: "AWB2" });
         expect(updates()[0].input).toEqual({
-            TableName: "test-table",
+            TableName: "test-commerce",
             Key: ORDER_KEY,
             UpdateExpression: "SET #updatedAt = :updatedAt, #trackingNumber = :trackingNumber",
             ExpressionAttributeNames: { "#updatedAt": "updatedAt", "#trackingNumber": "trackingNumber" },

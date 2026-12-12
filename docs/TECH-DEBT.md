@@ -596,15 +596,18 @@ word has these known limits:
 - **No restore tool for the NDJSON export** of `purge` and `discard`. The line format is defined (the item in
   canonical, lossless form with its SHA-256); a restore is written when one is needed. Until then a restore is the
   DynamoDB backup named by `--backup-ref`.
-- **F-CMRC2A-AUDIT — to decide before `cmrc-4`:** the `AUDIT#` entries of order status and payment changes hold the
-  order id and a free-text note (`docs/slices/cmrc-1.md` Appendix R.1). The tool does not copy, verify or delete them.
-- **F-CMRC2A-STALE-COMMENT:** `backend/src/lib/commerce-db.ts` (header, "keeps its own list of the prefixes …
-  `cmrc-2` makes it import the list below") is stale since `cmrc-2a`: the tool imports the list. `cmrc-2a` could not
-  edit `backend/src`. One sentence; correct it in `cmrc-2b`.
-- **F-CMRC2A-CLAUDE-MD:** `CLAUDE.md` Critical rule 10 says the copy tool "still writes these keys" (it now holds no
-  prefix text; `backend/test/unit/cmrc-2a-tool-kinds.test.ts` checks it), and its Commands block says `npm run
-  typecheck` covers "all 8 workspaces" (it now has a ninth step, `typecheck:commerce-private-table-tool`). Governance
-  text; not edited by the slice.
+- **F-CMRC2A-AUDIT — decision closed 2026-12-12 (CMRC-4):** new order events omit UUID and note;
+  see [operator ruling C](slices/cmrc-4.md). Historical `AUDIT#` rows still contain test-order references
+  and possibly free text. Discard does not remove them. Do not treat restarted numbers as unique across cutover.
+- **F-CMRC4-PAYMENT-NOTE-UNSTORED:** the API accepts a note, uses it only for paid mail and ignores it on
+  refund. If retention is needed, specify a private order attribute and disclosure rule first (public GET
+  passes through most fields); alternatively refuse refund notes under a revised API contract.
+- **CMRC-4 residuals:** main SYSTEM mail hashes are guessable and the new key starts a fresh hourly budget.
+  Create retains main read/write for catalog, coupon and mail; download reads main metadata/products.
+  Status and payment still have main read/write although today only tenant reads are needed. Narrow separately.
+  Reverse migration refuses differing existing items; rollback needs conflict resolution or accepted loss.
+- **F-CMRC2A-STALE-COMMENT** and **F-CMRC2A-CLAUDE-MD** (rule 10) corrected in CMRC-4. The Commands
+  comment about typecheck omits the additional tool step.
 - **F-CMRC2A-COUNTER-PREFIX:** the order counter is selected by `begins_with(SK, <its whole key>)`, as § 6 states the
   predicate. A later key that starts with the same text would be copied, verified and purged with it. None exists today.
 - **`verify --post-cutover` cannot say when a commerce-table key outside the manifest was created** (operator ruling
@@ -638,7 +641,6 @@ word has these known limits:
 - **F-CMRC2B-MCP-REASON:** MCP `update_order_status` returns `isError` with axios's message only ("Request failed with
   status code 503"); the helper `apiError` of `tools/mcp-server/src/tool-helpers.ts` would show the server's reason.
 - **A well-formed but wrong tenant id freezes nothing** for the intended shop; only the operator's probe P2 finds it.
-- **F-CMRC2A-STALE-COMMENT** (above) is still open: the packet of `cmrc-2b` did not allocate `commerce-db.ts`.
 - **F-CMRC2B-NO-IMPLICIT-RETURNS:** `backend/tsconfig.json` does not set `noImplicitReturns`, so a `switch` over a
   closed sum in a function that may return `undefined` compiles clean when a variant has no case (review-0 of
   `cmrc-2b`, R1). `lib/commerce-freeze.ts` closes it locally with a `never` check. Setting the option for the whole

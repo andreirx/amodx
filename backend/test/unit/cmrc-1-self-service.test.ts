@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
  *  - WHICH TENANT: the partition of every command is `TENANT#<x-tenant-id>`;
  *  - INPUT: a body that is not exactly `{ email: non-empty string }` → 400 with path and message, no request text in
  *    the answer, no command; an email that matches nothing is "nothing found", after the same read;
- *  - THE READ: the command is exactly the one the renderer sent before CMRC-1B (the expected inputs are written here
+ *  - THE READ: only the table differs from the pre-CMRC-1B renderer command (the expected inputs are written here
  *    as literals — this file is the independent statement of the command and of the stored key format);
  *  - VALUE: each stored attribute comes back unchanged; an absent attribute is absent;
  *  - FAILURE: a DynamoDB error → 500 `{ code: "internal" }`; the log line has the route and the error's name only.
@@ -26,7 +26,7 @@ vi.mock("../../src/lib/db.js", () => ({ db: { send: (command: unknown) => seam.s
 import { MemoryTable } from "./memory-table.js";
 import { orderHistoryHandler, profileReadHandler } from "../../src/customers/self-service.js";
 
-const TABLE = "main-table-of-the-test";
+const TABLE = "test-commerce";
 const RENDERER = { sub: "renderer", role: "RENDERER", tenantId: "ALL" };
 const ADDRESS = { street: "1 Test Street", city: "Testville", county: "Test County", postalCode: "000000", country: "RO" };
 
@@ -155,7 +155,7 @@ describe("CMRC-1B T4 — D1 POST /customer/order-history: the read and the answe
     const row = (tenant: string, email: string, id: string, attributes: Record<string, unknown>) =>
         table.put({ PK: `TENANT#${tenant}`, SK: `CUSTORDER#${email}#${id}`, Type: "CustomerOrder", ...attributes });
 
-    it("sends exactly the Query of before: the customer's index rows of the tenant, the five projected names, reserved words aliased", async () => {
+    it("queries the commerce table: the customer's index rows of the tenant, the five projected names, reserved words aliased", async () => {
         await orderHistoryHandler(event());
         expect(sent()).toEqual([queryOf("t1", "ana@example.com")]);
     });
@@ -241,7 +241,7 @@ describe("CMRC-1B T4 — D2 POST /customer/profile-read: the read and the answer
     const customer = (tenant: string, email: string, attributes: Record<string, unknown>) =>
         table.put({ PK: `TENANT#${tenant}`, SK: `CUSTOMER#${email}`, Type: "Customer", ...attributes });
 
-    it("sends exactly the GetItem of before: the customer's key in the tenant, the five projected names, `name` aliased", async () => {
+    it("gets the profile from the commerce table: the customer's key in the tenant, the five projected names, `name` aliased", async () => {
         await profileReadHandler(event());
         expect(sent()).toEqual([getOf("t1", "ana@example.com")]);
     });
@@ -295,7 +295,7 @@ describe("CMRC-1B T4 — D2 POST /customer/profile-read: the read and the answer
 describe.each(ROUTES)("CMRC-1B T4 — %s: a DynamoDB failure", (route, handler) => {
     it("→ 500 { code: internal }; the log line has the route and the error's NAME only — no message, no email, no body", async () => {
         seam.send = async () => {
-            throw Object.assign(new Error("request for sentinel.visitor@example.test on table/main-table-of-the-test failed"), { name: "ProvisionedThroughputExceededException" });
+            throw Object.assign(new Error("request for sentinel.visitor@example.test on table/test-commerce failed"), { name: "ProvisionedThroughputExceededException" });
         };
         const res = await handler(event({ body: { email: "sentinel.visitor@example.test" } }));
         expect(answerOf(res)).toEqual({ status: 500, body: { code: "internal" } });

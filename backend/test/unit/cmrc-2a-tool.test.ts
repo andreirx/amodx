@@ -85,6 +85,45 @@ function authorize(h: Harness, selector: object, sourcePk: string, skPrefixes: r
 const MOVED = { predicate: "movedKinds", tenants: ["t1"], kinds: [...COMMERCE_PRIVATE_PREFIXES] };
 const discardArgs = ["--mode", "discard", ...TABLE_ARGS, ...T1, "--authorization", AUTHORIZATION, "--backup-ref", "PITR 2026-11-28T09:59:00Z", "--export-path", EXPORT, "--execute"];
 
+describe("CMRC-4 — coupon use is private, not the coupon definition", () => {
+    const sk = "COUPONUSE#cp1#" + sha256Hex(EMAIL);
+    const use = { PK: { S: pk("t1") }, SK: { S: sk }, count: { N: "2" } };
+    it("plan, conditional copy, strict and post-cutover verification, then verified purge", async () => {
+        const h = harness();
+        h.tables.put(SOURCE, use);
+        expect(await h.run(["--mode", "plan", ...TABLE_ARGS, ...T1, "--inventory-out", "/out/plan.json"])).toBe(0);
+        expect(JSON.parse(h.files.read("/out/plan.json")).entries).toEqual([{ pk: pk("t1"), sk, sha256: hashOf(use) }]);
+        const manifest = await copiedAndVerified(h);
+        expect(h.tables.get(DESTINATION, pk("t1"), sk)).toEqual(use);
+        expect(JSON.parse(h.files.read(MANIFEST)).entries).toContainEqual({ pk: pk("t1"), sk, sha256: hashOf(use) });
+        const post = ["--mode", "verify", "--post-cutover", ...TABLE_ARGS, ...T1, ...manifest];
+        h.tables.remove(DESTINATION, pk("t1"), sk);
+        expect(await h.run(post)).toBe(1);
+        h.tables.put(DESTINATION, use);
+        expect(await h.run(post)).toBe(0);
+        expect(await h.run(["--mode", "purge-plan", ...TABLE_ARGS, ...T1, ...manifest])).toBe(0);
+        expect(h.report()).toContain(`  WOULD DELETE PK=TENANT#t1 SK=${sk}`);
+        expect(await h.run(purgeArgs(manifest))).toBe(0);
+        expect(h.tables.get(SOURCE, pk("t1"), sk)).toBeUndefined();
+        expect(h.tables.get(DESTINATION, pk("t1"), sk)).toEqual(use);
+        expect(await h.run(["--mode", "purge-verify", ...TABLE_ARGS, ...T1, ...manifest])).toBe(0);
+    });
+
+    it("authorized discard selects use only in the named tenant and leaves coupon and code", async () => {
+        const h = harness();
+        h.tables.put(SOURCE, use);
+        h.tables.put(SOURCE, { ...use, PK: { S: pk("other") } });
+        for (const key of ["COUPON#cp1", "COUPONCODE#SAVE"]) h.tables.put(SOURCE, { ...use, SK: { S: key } });
+        authorize(h, MOVED, pk("t1"), COMMERCE_PRIVATE_PREFIXES);
+        expect(await h.run(["--mode", "discard-plan", ...TABLE_ARGS, ...T1, "--authorization", AUTHORIZATION])).toBe(0);
+        expect(h.report()).toContain(`  WOULD DELETE PK=TENANT#t1 SK=${sk}`);
+        expect(await h.run(discardArgs)).toBe(0);
+        expect(h.tables.sortKeys(SOURCE, pk("t1"))).toEqual(["COUPON#cp1", "COUPONCODE#SAVE"]);
+        expect(h.tables.sortKeys(SOURCE, pk("other"))).toEqual([sk]);
+        expect(await h.run(["--mode", "discard-verify", ...TABLE_ARGS, ...T1, "--export-path", EXPORT])).toBe(0);
+    });
+});
+
 describe("plan", () => {
     it("reports counts per tenant and kind, writes nothing to a table, and writes the inventory with one hash per item", async () => {
         const h = harness();

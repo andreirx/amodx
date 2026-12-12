@@ -236,6 +236,7 @@ export class AmodxStack extends cdk.Stack {
     const api = new AmodxApi(this, 'Api', {
       catalog: catalogApi,
       table: db.table,
+      commerceTable: db.commerceTable,
       userPoolId: auth.adminPool.userPoolId,
       userPoolClientId: auth.adminClient.userPoolClientId,
       masterKeySecret: masterKeySecret,
@@ -281,6 +282,7 @@ export class AmodxStack extends cdk.Stack {
       httpApiId: api.httpApi.apiId,
       authorizerFuncArn: api.authorizerFuncArn,
       table: db.table,
+      commerceTable: db.commerceTable,
       eventBus: amodxEvents.bus,
       sesEmail: sesEmail,
       uploadsBucketName: uploads.bucket.bucketName,

@@ -16,6 +16,7 @@ interface CommerceApiProps extends NestedStackProps {
     httpApiId: string;
     authorizerFuncArn: string;
     table: dynamodb.ITable;
+    commerceTable: dynamodb.ITable;
     eventBus: events.IEventBus;
     sesEmail: string;
     uploadsBucketName: string;
@@ -236,14 +237,12 @@ export class CommerceApi extends NestedStack {
             entry: path.join(__dirname, '../../backend/src/orders/list.ts'),
             handler: 'handler',
         });
-        table.grantReadData(listOrdersFunc);
 
         const getOrderFunc = new nodejs.NodejsFunction(this, 'GetOrderFunc', {
             ...nodeProps,
             entry: path.join(__dirname, '../../backend/src/orders/get.ts'),
             handler: 'handler',
         });
-        table.grantReadData(getOrderFunc);
 
         const updateOrderStatusFunc = new nodejs.NodejsFunction(this, 'UpdateOrderStatusFunc', {
             ...nodeProps,
@@ -280,7 +279,6 @@ export class CommerceApi extends NestedStack {
             entry: path.join(__dirname, '../../backend/src/orders/public-get.ts'),
             handler: 'handler',
         });
-        table.grantReadData(publicGetOrderFunc);
 
         addRoute('ListOrders', 'GET /orders', listOrdersFunc);
         addRoute('GetOrder', 'GET /orders/{id}', getOrderFunc);
@@ -295,21 +293,18 @@ export class CommerceApi extends NestedStack {
             entry: path.join(__dirname, '../../backend/src/customers/list.ts'),
             handler: 'handler',
         });
-        table.grantReadData(listCustomersFunc);
 
         const getCustomerFunc = new nodejs.NodejsFunction(this, 'GetCustomerFunc', {
             ...nodeProps,
             entry: path.join(__dirname, '../../backend/src/customers/get.ts'),
             handler: 'handler',
         });
-        table.grantReadData(getCustomerFunc);
 
         const updateCustomerFunc = new nodejs.NodejsFunction(this, 'UpdateCustomerFunc', {
             ...nodeProps,
             entry: path.join(__dirname, '../../backend/src/customers/update.ts'),
             handler: 'handler',
         });
-        table.grantReadWriteData(updateCustomerFunc);
 
         addRoute('ListCustomers', 'GET /customers', listCustomersFunc);
         addRoute('GetCustomer', 'GET /customers/{email}', getCustomerFunc);
@@ -321,48 +316,37 @@ export class CommerceApi extends NestedStack {
             entry: path.join(__dirname, '../../backend/src/customers/public-update.ts'),
             handler: 'handler',
         });
-        table.grantReadWriteData(publicUpdateCustomerFunc);
 
         // SECURITY: Requires auth (renderer sends x-api-key). Was previously noAuth — see Finding 2 remediation.
         addRoute('PublicUpdateCustomer', 'POST /public/customers/profile', publicUpdateCustomerFunc);
 
-        // CMRC-2B (docs/slices/cmrc-2b.md; docs/slices/cmrc-1.md § 6 "The write freeze"): the five runtime writers of the
-        // commerce-private items, W1-W5. Each refuses a listed tenant with 503 before its first effect. Readers do not
-        // get the variable. A new writer of these items joins this list.
-        for (const writer of [createOrderFunc, updateOrderStatusFunc, updateOrderFunc, updateCustomerFunc, publicUpdateCustomerFunc]) {
-            writer.addEnvironment('COMMERCE_WRITE_FREEZE_TENANTS', props.commerceWriteFreezeTenants);
-        }
-
         // Customer self-service READS for the renderer (CMRC-1B, CMRC-1L; docs/slices/cmrc-1.md § 5.8): the account
         // pages' order history and profile, and (CMRC-1L) the order of the order confirmation and tracking pages. The
         // renderer no longer reads these items from DynamoDB; it calls these routes with its key. The functions only
-        // read the main table: `TABLE_NAME` alone (no event bus, no revalidation variables — they publish nothing and
+        // read the private table: `COMMERCE_TABLE_NAME` alone (no event bus, no revalidation variables — they publish nothing and
         // purge nothing), `grantReadData` alone (no write, no SES, no secret).
         // Behind the authorizer (never `noAuth`); the HANDLER admits the RENDERER role only. The two account reads
         // take the email from the validated session (PD-002); the order lookup takes the order id and the email from
         // the page address — a recorded exception to PD-002 (docs/platform-decisions.md, amendment of 2026-11-28).
         const selfServiceReadProps = {
             ...nodeProps,
-            environment: { TABLE_NAME: table.tableName },
+            environment: {},
             entry: path.join(__dirname, '../../backend/src/customers/self-service.ts'),
         };
         const customerOrderHistoryFunc = new nodejs.NodejsFunction(this, 'CustomerOrderHistoryFunc', {
             ...selfServiceReadProps,
             handler: 'orderHistoryHandler',
         });
-        table.grantReadData(customerOrderHistoryFunc);
 
         const customerProfileReadFunc = new nodejs.NodejsFunction(this, 'CustomerProfileReadFunc', {
             ...selfServiceReadProps,
             handler: 'profileReadHandler',
         });
-        table.grantReadData(customerProfileReadFunc);
 
         const customerOrderLookupFunc = new nodejs.NodejsFunction(this, 'CustomerOrderLookupFunc', {
             ...selfServiceReadProps,
             handler: 'orderLookupHandler',
         });
-        table.grantReadData(customerOrderLookupFunc);
 
         addRoute('CustomerOrderHistory', 'POST /customer/order-history', customerOrderHistoryFunc);
         addRoute('CustomerProfileRead', 'POST /customer/profile-read', customerProfileReadFunc);
@@ -538,9 +522,27 @@ export class CommerceApi extends NestedStack {
             entry: path.join(__dirname, '../../backend/src/reports/summary.ts'),
             handler: 'handler',
         });
-        table.grantReadData(reportsSummaryFunc);
 
         addRoute('ReportsSummary', 'GET /reports/summary', reportsSummaryFunc);
+
+        // CMRC-4: one allowlist for the binding, the grant and the freeze. Absent means no access.
+        const commerceAccess = new Map<nodejs.NodejsFunction, 'read' | 'readWrite'>([
+            [createOrderFunc, 'readWrite'], [updateOrderStatusFunc, 'readWrite'], [updateOrderFunc, 'readWrite'],
+            [updateCustomerFunc, 'readWrite'], [publicUpdateCustomerFunc, 'readWrite'],
+            [listOrdersFunc, 'read'], [getOrderFunc, 'read'], [publicGetOrderFunc, 'read'],
+            [listCustomersFunc, 'read'], [getCustomerFunc, 'read'], [reportsSummaryFunc, 'read'],
+            [customerOrderHistoryFunc, 'read'], [customerProfileReadFunc, 'read'], [customerOrderLookupFunc, 'read'],
+        ]);
+        for (const [fn, access] of commerceAccess) {
+            fn.addEnvironment('COMMERCE_TABLE_NAME', props.commerceTable.tableName);
+            switch (access) {
+                case 'read': props.commerceTable.grantReadData(fn); break;
+                case 'readWrite':
+                    props.commerceTable.grantReadWriteData(fn);
+                    fn.addEnvironment('COMMERCE_WRITE_FREEZE_TENANTS', props.commerceWriteFreezeTenants);
+                    break;
+            }
+        }
 
         // ===================== BULK PRICE ADJUSTMENT =====================
         const bulkPriceFunc = new nodejs.NodejsFunction(this, 'BulkPriceFunc', {
@@ -573,9 +575,9 @@ export class CommerceApi extends NestedStack {
 
         addRoute('WooImport', 'POST /import/woocommerce', wooImportFunc);
 
-        // Grant EventBus permissions to all Lambdas in this stack — except the two customer read functions of
+        // Grant EventBus permissions to all Lambdas in this stack — except the three customer read functions of
         // CMRC-1B, CMRC-1L: they publish no audit event (they have no EVENT_BUS_NAME), so they get no `events:PutEvents`
-        // (docs/slices/cmrc-1.md § 5.8: main-table read and nothing else).
+        // (docs/slices/cmrc-4.md: commerce-table read and nothing else).
         const publishNoEvent: Construct[] = [customerOrderHistoryFunc, customerProfileReadFunc, customerOrderLookupFunc];
         this.node.children.forEach(child => {
             if (child instanceof nodejs.NodejsFunction && !publishNoEvent.includes(child)) {

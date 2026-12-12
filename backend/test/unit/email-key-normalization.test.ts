@@ -7,7 +7,7 @@ import { normalizeEmail, OrderInputSchema } from "@amodx/shared";
  * WHAT THIS PINS, AND WHAT IT DELIBERATELY DOES NOT.
  *
  * fnd-2 routed every email-keyed site through `normalizeEmail`: the checkout WRITE path
- * (`orders/create.ts` — CUSTOMER# / CUSTORDER# / EMAILLIMIT# + the persisted attribute),
+ * (`orders/create.ts` — CUSTOMER# / CUSTORDER# / MAILRATE# from the normalized hash input + the persisted attribute),
  * the admin READ/WRITE paths that were previously RAW (`customers/get.ts`,
  * `customers/update.ts`), the renderer account reads (`lib/dynamo.ts`), the order-lookup
  * AUTHORIZATION compare (`orders/public-get.ts`) and the signed-asset ENTITLEMENT check
@@ -58,7 +58,7 @@ describe("fnd-2 identity-key convergence", () => {
         expect(customerKey(once)).toBe(customerKey("Customer@x.com"));
     });
 
-    it("NFKC folds a fullwidth address onto the ASCII key (EMAILLIMIT# cannot be bypassed by variant)", () => {
+    it("NFKC folds a fullwidth address onto the same customer and index keys", () => {
         // Fullwidth commercial at U+FF20. Pre-fnd-2 `.toLowerCase()` left it distinct, so the
         // per-address rate limit and the customer identity forked on an encoding variant.
         expect(customerKey("user＠example.com")).toBe(customerKey("user@example.com"));

@@ -15,6 +15,7 @@ import { CatalogApi } from './api-catalog';
 
 interface AmodxApiProps {
     table: dynamodb.Table;
+    commerceTable: dynamodb.ITable;
     userPoolId: string;
     userPoolClientId: string;
     masterKeySecret: secretsmanager.ISecret;
@@ -515,6 +516,9 @@ export class AmodxApi extends Construct {
         });
         props.privateBucket.grantRead(getResourceFunc);
         props.table.grantReadData(getResourceFunc);
+        // Only download checks purchase. Upload shares the entry file, not the entitlement.
+        getResourceFunc.addEnvironment('COMMERCE_TABLE_NAME', props.commerceTable.tableName);
+        props.commerceTable.grantReadData(getResourceFunc);
 
         const listResourcesFunc = new nodejs.NodejsFunction(this, 'ListResourcesFunc', {
             ...nodeProps,

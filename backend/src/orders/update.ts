@@ -102,7 +102,9 @@ const _handler: Handler = async (event) => {
 /**
  * PAY-1 (docs/slices/pay-1.md § 2 items 2-4): THE place where an order's payment state changes. Validates the
  * request, reads the order, applies `paymentTransition`, writes conditionally on the state read, then writes the
- * audit entry and (pending → paid only) sends the `paid` mail. A later consumer of "the order was paid" (invoice-1,
+ * audit entry and (pending → paid only) sends the `paid` mail. The optional note is for that mail only;
+ * it is not stored. A refund note is validated but otherwise unused (CMRC4-PAYMENT-NOTE = C).
+ * A later consumer of "the order was paid" (invoice-1,
  * voucher-1) attaches after the audit entry. Throws only on an unexpected dependency failure (the handler answers 500).
  */
 async function changePaymentStatus(args: {
@@ -171,8 +173,8 @@ async function changePaymentStatus(args: {
         tenantId,
         actor: { id: auth.sub, email: auth.email },
         action: "UPDATE_ORDER_PAYMENT",
-        target: { id, title: order.orderNumber },
-        details: { previous, next, note },
+        target: { title: order.orderNumber },
+        details: { previous, next },
         ip,
     });
 

@@ -143,6 +143,11 @@ describe("CMRC-1A T3 — in backend/src, renderer/src and packages/*/src the com
         expect(FILES).not.toContain("renderer/src/lib/dynamo-customer-reads.ts");
     });
 
+    it("no renderer source names the private table variable, even as a property", () => {
+        expect(FILES.filter(file => file.startsWith("renderer/src/") &&
+            readFileSync(path.join(ROOT, file), "utf8").includes("COMMERCE_TABLE_NAME"))).toEqual([]);
+    });
+
     it("commerce-db.ts holds each of the prefixes (the scanner sees the owner file)", () => {
         expect([...new Set(hitsOf(OWNER).map((h) => h.prefix))].sort()).toEqual([...COMMERCE_PRIVATE_PREFIXES].sort());
     });

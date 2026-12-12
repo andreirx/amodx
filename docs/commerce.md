@@ -17,11 +17,10 @@ Browser (localStorage cart)
     │                        │  2. CUSTORDER# (adjacency) │
     │                        │  3. CUSTOMER# (upsert)     │
     │                        │  4. COUPON# (usage++)      │
-    │                        │  5. COUNTER#ORDER (atomic)  │
+    │                        │  5. COUPONUSE# (optional) │
     │                        └───────────┬───────────────┘
     │                                    │
     │                              SES (email)
-    │                              EventBridge (audit)
     │
     ├─ Order tracking ────── order id + email in the link → backend order lookup (renderer key; CMRC-1L)
     └─ Customer account ──── NextAuth Google OAuth → order history
@@ -29,7 +28,7 @@ Browser (localStorage cart)
 
 ## Database Key Patterns
 
-All under `PK = TENANT#<tenantId>`.
+All rows below use `PK = TENANT#<tenantId>`. After CMRC-4, order, customer→order, customer, coupon use and order counter are in `AmodxCommerceTable<suffix>`. The others stay on main.
 
 | Entity | SK Pattern | Notes |
 |--------|-----------|-------|
@@ -346,8 +345,7 @@ percentage tie.
 limit → the coupon does not apply, so the first answer (201, or 409 when `expectedTotal` included the discount) is
 already without it and no order number is taken for that 409. When the coupon applies, the order transaction raises
 the same item with the condition "absent or `count < perCustomerLimit`" — the authority when two orders race. The key
-holds a hash, not the address (no plain address in a new key of the main table; Track B decides the item's final
-table). 0 or absent → no read and no counter item. The pre-check does not know the customer
+holds a hash, not the address, in the commerce table. 0 or absent → no read and no counter item. The pre-check does not know the customer
 and does not check this limit.
 
 **Losing the race.** The `usageCount` update has the condition `attribute_not_exists(usageLimit) OR usageLimit = :zero
@@ -397,6 +395,8 @@ UpdateCommand({
 
 ### TransactWrite (3 to 5 Items)
 
+Only item 4 targets main. The order counter is private but outside this transaction.
+
 | # | Key | What |
 |---|-----|------|
 | 1 | `ORDER#<uuid>` | Full order record: items, addresses, totals, status="placed", paymentStatus="pending", statusHistory=[{status:"placed"}] |
@@ -409,7 +409,7 @@ UpdateCommand({
 ### Post-Creation
 
 - Sends email via SES using template for "placed" status
-- Publishes audit event to EventBridge
+- Rate limit on main: `SYSTEM` / `MAILRATE#<SHA-256 hex of normalized email>`. Order audit events are on status and payment changes.
 
 ## Commerce Write Freeze (`cmrc-2b`)
 
@@ -494,7 +494,9 @@ the admin: the order page, Payment card, "Mark as paid" (state `pending`, or the
 | apply | 200 "Payment status updated" | one `UpdateCommand` conditional on the state read (`#paymentStatus = :previous`, or `attribute_not_exists` when the field was absent) and `attribute_exists(SK)`; sets `paymentStatus`, `updatedAt` and `paidAt` or `refundedAt` (ISO time) |
 | the condition fails (another change between read and write) | 409 "The payment state changed; read the order again." | none: no audit, no mail |
 
-On apply: audit entry `UPDATE_ORDER_PAYMENT` (actor email, title = order number, details `{ previous, next, note }`).
+On apply: audit entry `UPDATE_ORDER_PAYMENT` (actor email, title = order number, details `{ previous, next }`).
+CMRC-4: neither payment nor status audit includes the UUID or note. Status history keeps the note.
+A payment note is used for paid mail only, not stored; refund notes are validated but otherwise unused.
 On `pending → paid` only: the `paid` order mail (see Email Templates). No mail on a refund. A mail failure is logged and
 does not fail the request. The Lambda `UpdateOrderFunc` has the sender (`SES_FROM_EMAIL`) and `ses:SendEmail` on the
 sender identity (`infra/lib/api-commerce.ts`). A request without `paymentStatus` is the field patch of before (tracking number, internal

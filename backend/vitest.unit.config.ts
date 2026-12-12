@@ -16,6 +16,7 @@ import * as path from 'path';
 export default defineConfig({
     test: {
         globals: true,
+        env: { COMMERCE_TABLE_NAME: "test-commerce" }, // separate from every mocked main table
         environment: 'node',
         include: ['test/unit/**/*.test.ts'],
         exclude: ['**/node_modules/**', '**/dist/**'],

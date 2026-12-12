@@ -1,6 +1,6 @@
 import { APIGatewayProxyHandlerV2 } from "aws-lambda";
 import { db, TABLE_NAME } from "../lib/db.js";
-import { orderRef, customerRef, customerOrderRef, orderCounterRef } from "../lib/commerce-db.js";
+import { orderRef, customerRef, customerOrderRef, orderCounterRef, couponUseRef } from "../lib/commerce-db.js";
 import { GetCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { createHash } from "node:crypto";
 import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
@@ -75,11 +75,12 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
 
         // fnd-2: customerEmail already arrived normalized from validation above, so this
         // re-derivation is byte-identical (normalizeEmail is idempotent). Kept explicit as
-        // the ONE canonical identity form: every CUSTOMER# / CUSTORDER# / EMAILLIMIT# key,
+        // the ONE canonical identity form: every CUSTOMER# / CUSTORDER# / COUPONUSE# / MAILRATE# key,
         // the persisted customerEmail attribute, and the SES recipient below key/route on
         // this — never on raw input — so the write path cannot fork from the read paths
         // (customers/get, renderer account).
         const normalizedEmail = normalizeEmail(customerEmail);
+        const emailHash = createHash("sha256").update(normalizedEmail).digest("hex");
 
         const now = new Date().toISOString();
         const orderId = crypto.randomUUID();
@@ -278,8 +279,8 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
         let couponId: string | null = null;
         let validatedCouponCode: string | null = null;
         let perCustomerLimit = 0;
-        // COUPON-FIX-1 rule 6: the per-customer counter's sort key; set only when the applied coupon has a limit.
-        let couponUseSk: string | null = null;
+        // COUPON-FIX-1 rule 6: the per-customer counter's located reference; used only when the coupon applies and has a limit.
+        let couponUse: ReturnType<typeof couponUseRef> | undefined;
 
         if (couponCode && typeof couponCode === "string") {
             const upperCode = couponCode.toUpperCase();
@@ -311,11 +312,10 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
                     // key; the conditional write in the transaction below stays the authority for a race.
                     let customerUseCount: number | undefined;
                     const limit = (coupon.perCustomerLimit as number) || 0;
-                    const useSk = `COUPONUSE#${couponId}#${createHash("sha256").update(normalizedEmail).digest("hex")}`;
                     if (limit > 0) {
+                        couponUse = couponUseRef(tenantId, couponId, emailHash);
                         const useResult = await db.send(new GetCommand({
-                            TableName: TABLE_NAME,
-                            Key: { PK: `TENANT#${tenantId}`, SK: useSk },
+                            ...couponUse,
                             ConsistentRead: true,
                         }));
                         customerUseCount = (useResult.Item?.count as number) || 0;
@@ -329,7 +329,6 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
                         validatedCouponCode = upperCode;
                         couponDiscount = outcome.discountCents / 100;
                         perCustomerLimit = limit;
-                        if (limit > 0) couponUseSk = useSk;
                     } else {
                         // Coupon does not apply — silently ignore; the expectedTotal comparison below tells the visitor
                         couponId = null;
@@ -404,9 +403,7 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
             }
 
             // --- Build transaction items ---
-            // CMRC-1A: the three commerce-private items take their table and key from lib/commerce-db.ts; the two
-            // coupon items below keep TABLE_NAME (cmrc-4 moves the first three to another table; the transaction
-            // then spans two tables with no edit here).
+            // Each action carries its table: only the coupon definition stays on main.
             const orderReference = orderRef(tenantId, orderId);
             const customerOrderReference = customerOrderRef(tenantId, normalizedEmail, orderId);
             const transactItems: any[] = [
@@ -500,7 +497,7 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
             // 4. Increment coupon usage if applied. COUPON-FIX-1 rule 5: the condition reads the STORED attributes, so
             // two orders at the same moment cannot both pass a limit the earlier read allowed.
             // 5. COUPON-FIX-1 rule 6: the per-customer counter, raised in the same transaction under its own condition.
-            // The key holds the SHA-256 of the normalized email, not the address (Track B decides the item's final table).
+            // The key holds the SHA-256 of the normalized email, not the address.
             const couponItemIndexes: number[] = [];
             if (couponId) {
                 couponItemIndexes.push(transactItems.push({
@@ -512,11 +509,10 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
                         ExpressionAttributeValues: { ":zero": 0, ":one": 1 }
                     }
                 }) - 1);
-                if (couponUseSk) {
+                if (couponUse) {
                     couponItemIndexes.push(transactItems.push({
                         Update: {
-                            TableName: TABLE_NAME,
-                            Key: { PK: `TENANT#${tenantId}`, SK: couponUseSk },
+                            ...couponUse,
                             UpdateExpression: "SET #c = if_not_exists(#c, :zero) + :one, #t = :type",
                             ConditionExpression: "attribute_not_exists(#c) OR #c < :limit",
                             ExpressionAttributeNames: { "#c": "count", "#t": "Type" },
@@ -545,7 +541,7 @@ const _handler: APIGatewayProxyHandlerV2 = async (event) => {
         if (FROM_EMAIL && customerEmail) {
             try {
                 // Phase 1.4: Email rate limiting - prevent email bombing
-                const emailKey = `EMAILLIMIT#${normalizedEmail}`;
+                const emailKey = `MAILRATE#${emailHash}`;
                 const hour = Math.floor(Date.now() / 3600000);
 
                 const emailLimitRes = await db.send(new GetCommand({
